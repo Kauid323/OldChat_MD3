@@ -93,6 +93,7 @@ private sealed interface Route : java.io.Serializable {
     data class Profile(val id: Long) : Route
     data object Create : Route
     data object Publish : Route
+    data object Court : Route
 }
 
 @Composable
@@ -106,6 +107,7 @@ private fun Home(provider: ChatProvider, account: String) {
     val profile: (Long) -> Unit = { if (it > 0) stack.add(Route.Profile(it)) }
     val open: (String, Int, String) -> Unit = { id, type, name -> stack.add(Route.Chat(id, type, name)) }
     val access = remember(account) { provider.access(account) }
+    val court = remember(access) { CourtStore(access) }
     val publish: () -> Unit = { if (stack.lastOrNull() != Route.Publish) stack.add(Route.Publish) }
     var miniApp by remember(account) { mutableStateOf<com.yhchat.oldchat.miniapp.MiniPackage?>(null) }
     BackHandler(route == null && tab != 0) { tab = 0 }
@@ -119,6 +121,7 @@ private fun Home(provider: ChatProvider, account: String) {
             Route.Create -> OldCreateGroupScreen(account, onBack = { if (stack.lastOrNull() == Route.Create) back() },
                 onOpenChat = { id, name -> back(); open(id, 2, name) },
                 model = androidx.lifecycle.viewmodel.compose.viewModel(key = "create:$account:${remember { java.util.UUID.randomUUID() }}"))
+            Route.Court -> CourtScreen(court, back)
             Route.Publish -> com.yhchat.oldchat.social.PublishMomentScreen(account, back)
             is Route.Profile -> OldSocialScreen(account, route.id, back,
                 { id, name, _ -> open(id, 1, name.orEmpty()) }, profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
@@ -129,7 +132,7 @@ private fun Home(provider: ChatProvider, account: String) {
                         2 -> OldSocialScreen(account, null, null, { id, name, _ -> open(id, 1, name.orEmpty()) },
                             profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
                         3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, miniApp, { miniApp = it }) { tab = 0 }
-                        else -> Account(provider, account, profile)
+                        else -> Account(provider, account, profile) { stack.add(Route.Court) }
                     }
                 }
                 if (miniApp == null) NavigationBar {
@@ -227,13 +230,25 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
 }
 
 @Composable
-private fun Account(provider: ChatProvider, account: String, profile: (Long) -> Unit) {
+private fun Account(provider: ChatProvider, account: String, profile: (Long) -> Unit, openCourt: () -> Unit) {
     val scope = rememberCoroutineScope()
     val access = remember(account) { provider.access(account) }
     var confirm by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TopAppBar(title = { Text("我的") })
         TextButton({ profile(account.substringAfter(':').toLong()) }) { Text("个人资料与朋友圈") }
+        Surface(onClick = openCourt, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.secondaryContainer) {
+            Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Icon(Icons.Default.Gavel, null, Modifier.size(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("公共法庭", style = MaterialTheme.typography.titleMedium)
+                    Text("案件进度与审判员列表", style = MaterialTheme.typography.bodyMedium)
+                }
+                Icon(Icons.Default.ChevronRight, null)
+            }
+        }
         OldAccountPanel(access) { }
         OutlinedButton({ confirm = true }, Modifier.padding(16.dp)) { Text("退出登录") }
     }
