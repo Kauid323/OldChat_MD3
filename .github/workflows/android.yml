@@ -1,0 +1,55 @@
+name: OldChat Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: Debug
+            apk: app/build/outputs/apk/debug/app-debug.apk
+            artifact: OldChat-MD3-debug
+          - variant: Release
+            apk: app/build/outputs/apk/release/app-release-unsigned.apk
+            artifact: OldChat-MD3-release-unsigned
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build ${{ matrix.variant }} APK
+        run: ./gradlew :app:assemble${{ matrix.variant }} --stacktrace
+      - name: Upload ${{ matrix.artifact }} APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          if-no-files-found: error
+          path: ${{ matrix.apk }}
+      - name: Run OldChat unit tests
+        if: matrix.variant == 'Debug'
+        run: ./gradlew :oldchat:testDebugUnitTest --stacktrace
+      - name: Upload test or R8 reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldChat-MD3-${{ matrix.variant }}-reports
+          if-no-files-found: ignore
+          path: |
+            oldchat/build/reports/tests/
+            app/build/outputs/mapping/release/missing_rules.txt
