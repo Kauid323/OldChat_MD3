@@ -53,3 +53,4 @@ jobs:
           path: |
             oldchat/build/reports/tests/
             app/build/outputs/mapping/release/missing_rules.txt
+
