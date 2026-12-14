@@ -1,0 +1,37 @@
+name: OldChat Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OldChat-MD3-debug
+          if-no-files-found: error
+          path: app/build/outputs/apk/debug/*.apk
+      - name: Test OldChat and build optimized release
+        run: ./gradlew :oldchat:testDebugUnitTest :app:assembleRelease --continue --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OldChat-MD3-reports
+          path: |
+            oldchat/build/reports/tests/
+            app/build/outputs/mapping/release/missing_rules.txt

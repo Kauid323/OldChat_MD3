@@ -1,0 +1,228 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package com.yhchat.oldchat
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.yhchat.canary.data.model.Contact
+import com.yhchat.canary.data.model.Conversation
+import com.yhchat.canary.messaging.ChatProvider
+import com.yhchat.oldchat.api.*
+import com.yhchat.oldchat.home.*
+import com.yhchat.oldchat.social.OldSocialScreen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@Composable
+fun OldChatRoot(provider: ChatProvider) {
+    val user by provider.account.collectAsStateWithLifecycle()
+    var restored by remember { mutableStateOf(false) }
+    LaunchedEffect(provider) { provider.restore(); restored = true }
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+        Surface(Modifier.fillMaxSize()) {
+            Box(Modifier.safeDrawingPadding()) {
+                val account = user
+                when {
+                    !restored -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    account == null -> Login(provider)
+                    else -> key(account) { Home(provider, account) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Login(provider: ChatProvider) {
+    val scope = rememberCoroutineScope()
+    var id by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val enabled = !busy && id.isNotBlank() && password.isNotBlank()
+    fun submit() {
+        if (!enabled || busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try { provider.login(id.trim(), password) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: "登录失败" }
+            finally { busy = false }
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+        Text("旧聊登录", style = MaterialTheme.typography.headlineLarge)
+        PasswordLoginFields(id, password, { id = it }, { password = it }, enabled, ::submit)
+        Button(::submit, Modifier.fillMaxWidth(), enabled = enabled) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp)) else Text("登录")
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+private sealed interface Route {
+    data class Chat(val id: String, val type: Int, val name: String) : Route
+    data class Group(val chat: Chat) : Route
+    data class Profile(val id: Long) : Route
+    data object Create : Route
+}
+
+@Composable
+private fun Home(provider: ChatProvider, account: String) {
+    val stack = remember { mutableStateListOf<Route>() }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val route = stack.lastOrNull()
+    val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+    val profile: (Long) -> Unit = { if (it > 0) stack.add(Route.Profile(it)) }
+    val open: (String, Int, String) -> Unit = { id, type, name -> stack.add(Route.Chat(id, type, name)) }
+    val access = remember(account) { provider.access(account) }
+    BackHandler(route != null, back)
+    key(route) {
+        when (route) {
+            is Route.Chat -> ChatScreen(provider, account, route.id, route.type, route.name, back,
+                { stack.add(Route.Group(route)) }, profile)
+            is Route.Group -> OldGroupDetailsScreen(access, route.chat.id.substringAfterLast(':').toLong(),
+                route.chat.name, back, profile, { stack.clear(); tab = 0 })
+            Route.Create -> OldCreateGroupScreen(account, onBack = { if (stack.lastOrNull() == Route.Create) back() },
+                onOpenChat = { id, name -> back(); open(id, 2, name) },
+                model = androidx.lifecycle.viewmodel.compose.viewModel(key = "create:$account:${remember { java.util.UUID.randomUUID() }}"))
+            is Route.Profile -> OldSocialScreen(account, route.id, back,
+                { id, name, _ -> open(id, 1, name.orEmpty()) }, profile, { urls, index, close -> OldImageViewer(urls, index, close) })
+            null -> Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    when (tab) {
+                        0, 1 -> key(tab) { Directory(provider, account, tab == 1, open, profile, { stack.add(Route.Create) }) }
+                        2 -> OldSocialScreen(account, null, null, { id, name, _ -> open(id, 1, name.orEmpty()) },
+                            profile, { urls, index, close -> OldImageViewer(urls, index, close) })
+                        else -> Account(provider, account, profile)
+                    }
+                }
+                NavigationBar {
+                    listOf("消息" to Icons.Default.Chat, "联系人" to Icons.Default.People,
+                        "朋友圈" to Icons.Default.Public, "我的" to Icons.Default.Person).forEachIndexed { i, (label, icon) ->
+                        NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(label) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Directory(provider: ChatProvider, account: String, contacts: Boolean,
+    open: (String, Int, String) -> Unit, profile: (Long) -> Unit, create: () -> Unit) {
+    var dialogs by remember { mutableStateOf<List<Conversation>>(emptyList()) }
+    var people by remember { mutableStateOf<List<Contact>>(emptyList()) }
+    var selected by remember { mutableStateOf<Conversation?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val owner = LocalLifecycleOwner.current
+    suspend fun load() {
+        try {
+            if (contacts) people = provider.contacts(account) else dialogs = provider.conversations(account)
+            failure = null
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { failure = e.message ?: "加载失败" }
+        finally { loading = false }
+    }
+    LaunchedEffect(owner, reload) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (contacts) load() else provider.updates(account).collect { load() }
+        }
+    }
+    fun perform(block: suspend () -> Unit) {
+        scope.launch {
+            try { block(); reload++ }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failure = e.message ?: "操作失败" }
+        }
+    }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val reveal = remember { Animatable(0f) }
+    val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
+    val closeSearch = { searching = false; query = ""; manager.clearFocus() }
+    BackHandler(searching) { closeSearch() }
+    LaunchedEffect(searching) {
+        reveal.animateTo(if (searching) 1f else 0f)
+        if (searching) { withFrameNanos { }; focus.requestFocus() }
+    }
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(title = { Text(if (contacts) "联系人" else "消息") }, actions = {
+            IconButton({ searching = !searching; query = "" }) { Icon(Icons.Default.Search, "搜索") }
+            IconButton({ reload++ }) { Icon(Icons.Default.Refresh, "刷新") }
+            IconButton(create) { Icon(Icons.Default.Add, "创建群聊") }
+        })
+        ConversationSearchBar(reveal, query, { query = it }, closeSearch, { query = "" }, { manager.clearFocus() },
+            focus, if (contacts) "搜索联系人、群聊" else "搜索会话名称、最新消息", searching)
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        failure?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        val filtered = dialogs.filter { it.name.contains(query, true) || it.chatContent.contains(query, true) }
+        val groups = people.filter { it.name.contains(query, true) }.groupBy { it.chatType }
+        var friendsExpanded by rememberSaveable { mutableStateOf(true) }
+        var groupsExpanded by rememberSaveable { mutableStateOf(true) }
+        LazyColumn {
+            if (contacts) {
+                for (type in listOf(1, 2)) {
+                    val rows = groups[type].orEmpty()
+                    val expanded = if (type == 1) friendsExpanded else groupsExpanded
+                    item { ContactGroupHeader(if (type == 1) "好友" else "群聊", rows.size, expanded, {
+                        if (type == 1) friendsExpanded = !friendsExpanded else groupsExpanded = !groupsExpanded
+                    }) }
+                    if (expanded) items(rows, key = { it.chatId }) { row ->
+                        ContactItem(row, profile, { perform { open(provider.resolveChat(account, row), type, row.name) } })
+                    }
+                }
+            } else {
+                if (filtered.isEmpty() && !loading && failure == null) item {
+                    Text(if (query.isEmpty()) "暂无会话" else "没有匹配的会话", Modifier.padding(16.dp))
+                }
+                items(filtered, key = { it.chatId }) { row ->
+                    ConversationItem(row, onClick = { open(row.chatId, row.chatType, row.name) }, onLongClick = { selected = row })
+                }
+            }
+        }
+    }
+    selected?.let { row -> ConversationMenuDialog(row, false, { selected = null }, null, null,
+        { perform { provider.setMuted(row.chatId, row.doNotDisturb != 1) } },
+        { perform { provider.markConversationRead(row.chatId) } }) }
+}
+
+@Composable
+private fun Account(provider: ChatProvider, account: String, profile: (Long) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val access = remember(account) { provider.access(account) }
+    var confirm by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TopAppBar(title = { Text("我的") })
+        TextButton({ profile(account.substringAfter(':').toLong()) }) { Text("个人资料与朋友圈") }
+        OldAccountPanel(access) { }
+        OutlinedButton({ confirm = true }, Modifier.padding(16.dp)) { Text("退出登录") }
+    }
+    if (confirm) AlertDialog({ confirm = false }, title = { Text("退出旧聊登录？") },
+        confirmButton = { TextButton({ scope.launch { provider.logout() } }) { Text("退出") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
+}
