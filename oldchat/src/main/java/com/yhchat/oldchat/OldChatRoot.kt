@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package com.yhchat.oldchat
 
 import androidx.activity.compose.BackHandler
@@ -35,7 +35,14 @@ fun OldChatRoot(provider: ChatProvider) {
     val user by provider.account.collectAsStateWithLifecycle()
     var restored by remember { mutableStateOf(false) }
     LaunchedEffect(provider) { provider.restore(); restored = true }
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val dark = isSystemInDarkTheme()
+    val colors = when {
+        android.os.Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> darkColorScheme()
+        else -> expressiveLightColorScheme()
+    }
+    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive()) {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.safeDrawingPadding()) {
                 val account = user
@@ -80,22 +87,28 @@ private fun Login(provider: ChatProvider) {
     }
 }
 
-private sealed interface Route {
+private sealed interface Route : java.io.Serializable {
     data class Chat(val id: String, val type: Int, val name: String) : Route
     data class Group(val chat: Chat) : Route
     data class Profile(val id: Long) : Route
     data object Create : Route
+    data object Publish : Route
 }
 
 @Composable
 private fun Home(provider: ChatProvider, account: String) {
-    val stack = remember { mutableStateListOf<Route>() }
+    val stack = rememberSaveable(account, saver = androidx.compose.runtime.saveable.listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<Route>, Route>(
+        save = { it.toList() }, restore = { it.toMutableStateList() }
+    )) { mutableStateListOf<Route>() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val route = stack.lastOrNull()
     val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
     val profile: (Long) -> Unit = { if (it > 0) stack.add(Route.Profile(it)) }
     val open: (String, Int, String) -> Unit = { id, type, name -> stack.add(Route.Chat(id, type, name)) }
     val access = remember(account) { provider.access(account) }
+    val publish: () -> Unit = { if (stack.lastOrNull() != Route.Publish) stack.add(Route.Publish) }
+    var miniApp by remember(account) { mutableStateOf<com.yhchat.oldchat.miniapp.MiniPackage?>(null) }
+    BackHandler(route == null && tab != 0) { tab = 0 }
     BackHandler(route != null, back)
     key(route) {
         when (route) {
@@ -106,20 +119,22 @@ private fun Home(provider: ChatProvider, account: String) {
             Route.Create -> OldCreateGroupScreen(account, onBack = { if (stack.lastOrNull() == Route.Create) back() },
                 onOpenChat = { id, name -> back(); open(id, 2, name) },
                 model = androidx.lifecycle.viewmodel.compose.viewModel(key = "create:$account:${remember { java.util.UUID.randomUUID() }}"))
+            Route.Publish -> com.yhchat.oldchat.social.PublishMomentScreen(account, back)
             is Route.Profile -> OldSocialScreen(account, route.id, back,
-                { id, name, _ -> open(id, 1, name.orEmpty()) }, profile, { urls, index, close -> OldImageViewer(urls, index, close) })
+                { id, name, _ -> open(id, 1, name.orEmpty()) }, profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
             null -> Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         0, 1 -> key(tab) { Directory(provider, account, tab == 1, open, profile, { stack.add(Route.Create) }) }
                         2 -> OldSocialScreen(account, null, null, { id, name, _ -> open(id, 1, name.orEmpty()) },
-                            profile, { urls, index, close -> OldImageViewer(urls, index, close) })
+                            profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
+                        3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, miniApp, { miniApp = it }) { tab = 0 }
                         else -> Account(provider, account, profile)
                     }
                 }
-                NavigationBar {
+                if (miniApp == null) NavigationBar {
                     listOf("消息" to Icons.Default.Chat, "联系人" to Icons.Default.People,
-                        "朋友圈" to Icons.Default.Public, "我的" to Icons.Default.Person).forEachIndexed { i, (label, icon) ->
+                        "朋友圈" to Icons.Default.Public, "小程序" to Icons.Default.Apps, "我的" to Icons.Default.Person).forEachIndexed { i, (label, icon) ->
                         NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(label) })
                     }
                 }

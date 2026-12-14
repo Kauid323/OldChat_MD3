@@ -1,11 +1,18 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package com.yhchat.oldchat.social
 
 import androidx.compose.foundation.background
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,45 +36,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yhchat.oldchat.api.Moment
-import com.yhchat.oldchat.api.MomentComment
 import java.text.DateFormat
 import java.util.Date
 
-private val audiences = listOf("公开", "仅好友", "仅自己")
-
-@Composable
-private fun MomentEditor(state: SocialState, post: (String, List<Uri>, Int) -> Unit, dismiss: () -> Unit) {
-    var body by rememberSaveable { mutableStateOf("") }
-    var photos by rememberSaveable { mutableStateOf(arrayListOf<Uri>()) }
-    var audience by rememberSaveable { mutableIntStateOf(1) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selected ->
-        photos = ArrayList((photos + selected).distinct().take(9))
-    }
-    EditorDialog("发动态", state, body.isNotBlank() || photos.isNotEmpty(), "发布",
-        { post(body, photos, audience) }, dismiss) {
-        OutlinedTextField(body, { body = it }, enabled = !state.busy, label = { Text("分享新鲜事") },
-            minLines = 3, maxLines = 7, modifier = Modifier.fillMaxWidth())
-        photos.chunked(3).forEach { group ->
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                group.forEach { photo ->
-                    AsyncImage(photo, "移除图片", Modifier.size(68.dp).clip(MaterialTheme.shapes.small)
-                        .clickable(enabled = !state.busy) { photos = ArrayList(photos - photo) }, contentScale = ContentScale.Crop)
-                }
-            }
-        }
-        TextButton(onClick = { picker.launch("image/*") }, enabled = !state.busy && photos.size < 9) {
-            Text("添加图片 ${photos.size}/9" + if (photos.isEmpty()) "" else " · 点图移除")
-        }
-        Text("谁可以看", style = MaterialTheme.typography.labelLarge)
-        audiences.forEachIndexed { index, label ->
-            Row(Modifier.fillMaxWidth().clickable(enabled = !state.busy) { audience = index }.heightIn(min = 44.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RadioButton(selected = audience == index, onClick = null)
-                Text(label)
-            }
-        }
-    }
-}
+internal val audiences = listOf("公开", "仅好友", "仅自己")
 
 @Composable
 private fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long) -> Unit,
@@ -75,21 +47,22 @@ private fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long)
     val time = remember(post.timeMs) {
         if (post.timeMs <= 0) "" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(post.timeMs))
     }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable { showUser(post.authorId) },
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(post.avatar, post.name, Modifier.size(44.dp))
                     Column {
-                        Text(post.name, style = MaterialTheme.typography.titleMedium)
+                        Text(post.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(listOfNotNull(time.takeIf { it.isNotBlank() }, audiences.getOrNull(post.visibility)).joinToString(" · "),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (post.authorId == self) TextButton(onClick = onDelete, enabled = !busy) { Text("删除") }
             }
-            if (post.body.isNotBlank()) Text(post.body)
+            if (post.body.isNotBlank()) Text(post.body, style = MaterialTheme.typography.bodyLarge)
             post.images.chunked(3).forEachIndexed { row, images ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     images.forEachIndexed { col, url ->
@@ -101,9 +74,20 @@ private fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long)
                     if (post.images.size > 2) repeat(3 - images.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            Row {
-                TextButton(enabled = !busy, onClick = onLike) { Text((if (post.liked) "已赞 " else "赞 ") + post.likes) }
-                TextButton(enabled = !busy, onClick = { onComment(-1) }) { Text("评论 ${post.commentCount}") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onLike, enabled = !busy,
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = if (post.liked)
+                        MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                    Icon(if (post.liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        if (post.liked) "取消点赞" else "点赞", Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(post.likes.toString())
+                }
+                OutlinedButton(enabled = !busy, onClick = { onComment(-1) }) {
+                    Icon(Icons.Default.ChatBubbleOutline, "评论", Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(post.commentCount.toString())
+                }
             }
             post.comments.forEachIndexed { index, comment ->
                 Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { onComment(index) },
@@ -120,13 +104,14 @@ private fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long)
 @Composable
 fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
     openChat: (String, String?, String?) -> Unit, openProfile: (Long) -> Unit,
-    imageViewer: @Composable (List<String>, Int, () -> Unit) -> Unit) {
+    imageViewer: @Composable (List<String>, Int, () -> Unit) -> Unit,
+    onPublish: () -> Unit) {
     val model: SocialViewModel = viewModel(key = "social:$account:$target")
     val state by model.state.collectAsStateWithLifecycle()
     val active by model.account.collectAsStateWithLifecycle()
     val self = account.substringAfter(':').toLongOrNull() ?: return
     val mine = target == self
-    val title = when { target == null -> "朋友圈"; mine -> "我的朋友圈"; else -> "用户详情" }
+    val title = when { target == null -> "朋友圈"; mine -> "个人资料"; else -> "用户详情" }
     LaunchedEffect(model) { model.open(account, target) }
     LaunchedEffect(active, state.busy) {
         if (active != account && (active != null || state.error != null || state.profile != null)) onBack?.invoke()
@@ -139,67 +124,64 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
         openChat(chat, profile?.name, profile?.avatar)
     }
     var showInfo by rememberSaveable(account, target) { mutableStateOf(false) }
-    var composing by rememberSaveable(account, target, state.submitted) { mutableStateOf(false) }
     var commentId by rememberSaveable(account, target, state.submitted) { mutableStateOf<Long?>(null) }
     var replyIndex by rememberSaveable(account, target) { mutableIntStateOf(-1) }
     var deleting by rememberSaveable(account, target, state.submitted) { mutableStateOf<Long?>(null) }
     var preview by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
     val showUser: (Long) -> Unit = { id -> if (id > 0 && id != target) openProfile(id) }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        TopAppBar(title = { Text(title) }, navigationIcon = {
-            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-        }, actions = {
-            if (target == null) com.yhchat.oldchat.miniapp.MiniAppsEntry(account)
-            IconButton(onClick = { model.refresh() }, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
-            if (mine || target == null) TextButton(enabled = !state.busy, onClick = {
-                model.clearError()
-                composing = true
-            }) { Text("发动态") }
-        })
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 112.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text(title, style = MaterialTheme.typography.headlineSmall) }, navigationIcon = {
+                if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+            }, actions = {
+                IconButton(onClick = { model.refresh() }, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
+            })
+        },
+        floatingActionButton = {
+            if (mine || target == null) ExtendedFloatingActionButton(onClick = onPublish,
+                icon = { Icon(Icons.Default.Edit, null) }, text = { Text("发朋友圈") })
+        }
+    ) { insets ->
+        LazyColumn(Modifier.fillMaxSize().padding(insets), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 112.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (state.busy && state.posts.isEmpty() && profile == null) item {
+                Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
+                    ContainedLoadingIndicator()
+                }
+            }
             if (state.error != null) item {
                 Text(state.error.orEmpty(), color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = { model.refresh() }, enabled = !state.busy) { Text("重新加载") }
             }
             if (profile != null) item {
                 val access = remember(account, model) { model.detailAccess(account) }
-                Card(Modifier.fillMaxWidth()) {
-                    if (profile.cover.isNotBlank()) AsyncImage(profile.cover, "个人封面",
-                        Modifier.fillMaxWidth().height(156.dp).clickable { preview = listOf(profile.cover) to 0 },
-                        contentScale = ContentScale.Crop)
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Avatar(profile.avatar, profile.name, Modifier.size(76.dp).clickable(enabled = profile.avatar.isNotBlank()) {
-                            preview = listOf(profile.avatar) to 0
-                        })
-                        Column(Modifier.weight(1f).clickable { showInfo = true }) {
-                            Text(profile.name, style = MaterialTheme.typography.titleLarge)
-                            com.yhchat.oldchat.api.TitleLabel(profile.title, profile.titleColor)
-                            Text("旧聊号：${profile.code.ifBlank { profile.id.toString() }}")
-                            Text("用户名：${profile.username.ifBlank { "未设置" }}")
-                            Text("连续签到 ${profile.streak} 天", color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                    if (!mine && profile.friend) Button(enabled = !state.busy, onClick = { model.startChat(profile) },
-                        modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { Text("发消息") }
+                ProfileHeader(profile, mine, state.busy, onPreview = { preview = listOf(it) to 0 },
+                    onInfo = { showInfo = true }, onChat = { model.startChat(profile) })
+                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
+                    com.yhchat.oldchat.api.ProfileActions(access, profile, mine)
                 }
-                com.yhchat.oldchat.api.ProfileActions(access, profile, mine)
-                if (profile.bio.isNotBlank()) Text(profile.bio, Modifier.padding(top = 12.dp))
-                Spacer(Modifier.height(16.dp))
-                Text(if (mine) "我的动态" else "对方的动态", style = MaterialTheme.typography.titleMedium)
+                Text(if (mine) "我的动态" else "对方的动态", style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(start = 4.dp, top = 12.dp))
             }
             if (target == null) item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(true, false).forEach { friends ->
-                        FilterChip(selected = state.friendsOnly == friends, enabled = !state.busy,
-                            onClick = { model.refresh(friends) }, label = { Text(if (friends) "好友" else "全部") })
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(true, false).forEachIndexed { i, friends ->
+                        SegmentedButton(selected = state.friendsOnly == friends, enabled = !state.busy,
+                            shape = SegmentedButtonDefaults.itemShape(i, 2),
+                            onClick = { if (friends != state.friendsOnly) model.refresh(friends) }) {
+                            Text(if (friends) "好友动态" else "全部动态")
+                        }
                     }
                 }
             }
             if (state.posts.isEmpty() && !state.busy && state.error == null) item {
-                Text("暂无动态", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Default.Forum, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(if (target == null && state.friendsOnly) "好友暂时没有新动态" else "暂无动态",
+                        style = MaterialTheme.typography.titleMedium)
+                    if (target == null && state.friendsOnly) TextButton({ model.refresh(false) }) { Text("看看全部动态") }
+                }
             }
             items(state.posts, key = { it.id }) { post ->
                 MomentCard(post, self, state.busy, showUser,
@@ -222,7 +204,6 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
                 Text(profile.bio.ifBlank { "暂无个性签名" })
             }
         }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("关闭") } })
-    if (composing) MomentEditor(state, model::post) { composing = false }
     state.posts.firstOrNull { it.id == commentId }?.let { row ->
         val reply = row.comments.getOrNull(replyIndex)
         var text by rememberSaveable(row.id, replyIndex) { mutableStateOf("") }
@@ -258,4 +239,46 @@ private fun EditorDialog(title: String, state: SocialState, valid: Boolean, labe
         }
     }, confirmButton = { TextButton(enabled = valid && !state.busy, onClick = submit) { Text(label) } },
         dismissButton = { TextButton(enabled = !state.busy, onClick = dismiss) { Text("取消") } })
+}
+
+@Composable
+private fun ProfileHeader(profile: com.yhchat.oldchat.api.SocialProfile, mine: Boolean, busy: Boolean,
+    onPreview: (String) -> Unit, onInfo: () -> Unit, onChat: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(32.dp), color = colors.surfaceContainerLow) {
+        Column {
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().height(176.dp).background(
+                    Brush.linearGradient(listOf(colors.primaryContainer, colors.tertiaryContainer)))) {
+                    if (profile.cover.isNotBlank()) AsyncImage(profile.cover, "查看封面",
+                        Modifier.fillMaxSize().clickable { onPreview(profile.cover) }, contentScale = ContentScale.Crop)
+                }
+                Surface(Modifier.padding(start = 20.dp, top = 126.dp).size(104.dp), shape = CircleShape,
+                    color = colors.surfaceContainerLow) {
+                    Avatar(profile.avatar, profile.name, Modifier.padding(5.dp).clip(CircleShape)
+                        .clickable(enabled = profile.avatar.isNotBlank()) { onPreview(profile.avatar) })
+                }
+            }
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(profile.name, Modifier.clickable(onClick = onInfo), style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold)
+                if (profile.title.isNotBlank()) com.yhchat.oldchat.api.TitleLabel(profile.title, profile.titleColor)
+                if (profile.bio.isNotBlank()) Text(profile.bio, style = MaterialTheme.typography.bodyLarge)
+                Surface(onClick = onInfo, color = colors.surfaceContainerHigh, shape = MaterialTheme.shapes.large) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("旧聊号  ${profile.code.ifBlank { profile.id.toString() }}", style = MaterialTheme.typography.titleSmall)
+                        Text("用户名  ${profile.username.ifBlank { "未设置" }}", color = colors.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.LocalFireDepartment, null, Modifier.size(20.dp), tint = colors.tertiary)
+                            Spacer(Modifier.width(6.dp))
+                            Text("连续签到 ${profile.streak} 天", color = colors.tertiary)
+                        }
+                    }
+                }
+                if (!mine && profile.friend) Button(onClick = onChat, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("发消息") }
+            }
+        }
+    }
 }

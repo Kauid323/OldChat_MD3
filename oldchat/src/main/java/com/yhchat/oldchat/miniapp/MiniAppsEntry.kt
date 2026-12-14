@@ -1,8 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package com.yhchat.oldchat.miniapp
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,33 +12,28 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.ui.text.font.FontWeight
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 
 @Composable
-fun MiniAppsEntry(account: String) = key(account) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("小程序") }
-    if (open) {
-        var active by remember { mutableStateOf<MiniPackage?>(null) }
-        val pkg = active
-        Dialog(onDismissRequest = { if (pkg == null) open = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, dismissOnBackPress = pkg == null)) {
-            Surface(Modifier.fillMaxSize()) {
-                if (pkg == null) Library(account, { open = false }) { active = it }
-                else Player(pkg) { active = null }
-            }
-        }
+internal fun MiniAppsScreen(account: String, pkg: MiniPackage?, onSelect: (MiniPackage?) -> Unit, onBack: () -> Unit) {
+    androidx.activity.compose.BackHandler(enabled = pkg == null, onBack = onBack)
+    Surface(Modifier.fillMaxSize()) {
+        if (pkg == null) Library(account, onBack, onSelect)
+        else Player(pkg) { onSelect(null) }
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,22 +64,72 @@ private fun Library(account: String, close: () -> Unit, launch: (MiniPackage) ->
             checkNotNull(context.contentResolver.openInputStream(uri)) { "无法读取文件" }.use { store.install(it) }
         }
     }
-    Column {
-        TopAppBar(title = { Text("小程序") }, navigationIcon = {
-            IconButton(onClick = close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-        }, actions = { TextButton(enabled = !busy, onClick = { importing = true }) { Text("导入 .cip") } })
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-        if (packages.isEmpty() && !busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("还没有小程序，点右上角导入本地 .cip 包")
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("小程序", style = MaterialTheme.typography.headlineSmall) }, navigationIcon = {
+                IconButton(onClick = close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+            })
+        },
+        floatingActionButton = {
+            if (!busy && packages.isNotEmpty()) ExtendedFloatingActionButton(
+                text = { Text("导入小程序") }, icon = { Icon(Icons.Default.Add, null) }, onClick = { importing = true })
         }
-        LazyColumn {
+    ) { insets ->
+        LazyColumn(Modifier.fillMaxSize().padding(insets), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 112.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            error?.let { message -> item {
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text(message)
+                        TextButton(onClick = { refresh() }, enabled = !busy) { Text("重新读取") }
+                    }
+                }
+            } }
+            if (packages.isEmpty() && !busy) item {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(32.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Icon(Icons.Default.Apps, null, Modifier.size(64.dp))
+                        Text("还没有小程序", style = MaterialTheme.typography.headlineSmall)
+                        Text("从设备选择 .cip 文件，导入后就可以在这里打开。", style = MaterialTheme.typography.bodyMedium)
+                        Button({ importing = true }, Modifier.heightIn(min = 52.dp)) {
+                            Icon(Icons.Default.Add, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("导入小程序")
+                        }
+                    }
+                }
+            }
+            if (packages.isNotEmpty()) item {
+                Text("已安装 · ${packages.size}", Modifier.padding(8.dp), style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary)
+            }
             items(packages, key = { it.id }) { pkg ->
-                ListItem(modifier = Modifier.clickable(enabled = !busy) { launch(pkg) },
-                    headlineContent = { Text(pkg.name) },
-                    supportingContent = { Text(listOf(pkg.versionName, pkg.description).filter { it.isNotBlank() }.joinToString(" · "), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = { if (pkg.icon != null) AsyncImage(pkg.icon, null, Modifier.size(44.dp)) else Text(pkg.name.take(1)) },
-                    trailingContent = { TextButton(enabled = !busy, onClick = { removing = pkg }) { Text("卸载") } })
+                Surface(onClick = { launch(pkg) }, enabled = !busy, shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Surface(Modifier.size(58.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.tertiaryContainer) {
+                            if (pkg.icon != null) AsyncImage(pkg.icon, null, Modifier.fillMaxSize())
+                            else Box(contentAlignment = Alignment.Center) { Text(pkg.name.take(1), style = MaterialTheme.typography.titleLarge) }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(pkg.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(listOf(pkg.versionName, pkg.description).filter { it.isNotBlank() }.joinToString(" · "),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Box {
+                            var showMenu by remember { mutableStateOf(false) }
+                            IconButton({ showMenu = true }, enabled = !busy) { Icon(Icons.Default.MoreVert, "管理 ${pkg.name}") }
+                            DropdownMenu(showMenu, { showMenu = false }) {
+                                DropdownMenuItem({ Text("卸载", color = MaterialTheme.colorScheme.error) },
+                                    { showMenu = false; removing = pkg })
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -131,7 +177,7 @@ private fun Player(pkg: MiniPackage, close: () -> Unit) {
                 Button(onClick = { generation++ }) { Text("重新加载") }
                 Text(error, maxLines = 15, overflow = TextOverflow.Ellipsis)
             }
-            page == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            page == null -> ContainedLoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
             else -> key(page) { MiniWidget(page, Modifier.weight(1f).fillMaxWidth()) }
         }
     }

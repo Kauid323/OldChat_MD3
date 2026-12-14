@@ -1,6 +1,5 @@
 package com.yhchat.oldchat.social
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.messaging.ChatProvider
@@ -34,11 +33,13 @@ class SocialViewModel @Inject constructor(private val provider: ChatProvider) : 
     val account = provider.account
     private lateinit var owner: String
     private var target: Long? = null
+    private var refreshOnIdle = false
 
     fun open(user: String, peer: Long?) {
         owner = user
         target = peer
-        refresh()
+        // A post may finish while an earlier feed request is still running.
+        if (mutable.value.busy) refreshOnIdle = true else refresh()
     }
 
     private fun runAction(action: suspend () -> Unit) {
@@ -55,6 +56,10 @@ class SocialViewModel @Inject constructor(private val provider: ChatProvider) : 
                 mutable.value = mutable.value.copy(error = e.message ?: "请求失败，请稍后重试")
             } finally {
                 mutable.value = mutable.value.copy(busy = false)
+                if (refreshOnIdle && account.value == owner) {
+                    refreshOnIdle = false
+                    refresh()
+                }
             }
         }
     }
@@ -85,12 +90,6 @@ class SocialViewModel @Inject constructor(private val provider: ChatProvider) : 
 
     fun chatOpened() { mutable.value = mutable.value.copy(directChat = null) }
     fun clearError() { mutable.value = mutable.value.copy(error = null) }
-
-    fun post(body: String, photos: List<Uri>, visibility: Int) = runAction {
-        provider.post(owner, body, photos, visibility)
-        submitted()
-        loadPage(null, mutable.value.friendsOnly)
-    }
 
     private fun replace(row: Moment) {
         mutable.value = mutable.value.copy(posts = mutable.value.posts.map { if (it.id == row.id) row else it })
