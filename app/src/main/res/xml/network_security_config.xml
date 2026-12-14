@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- OLDCHAT_ORIGIN is shared by RPC, WebSocket and media requests. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">39.106.204.155</domain>
+    </domain-config>
+</network-security-config>
