@@ -135,7 +135,7 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
             TopAppBar(title = { Text(title, style = MaterialTheme.typography.headlineSmall) }, navigationIcon = {
                 if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             }, actions = {
-                IconButton(onClick = { model.refresh() }, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
+                IconButton(onClick = { model.refresh(force = true) }, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
             })
         },
         floatingActionButton = {
@@ -152,7 +152,7 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
             }
             if (state.error != null) item {
                 Text(state.error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { model.refresh() }, enabled = !state.busy) { Text("重新加载") }
+                TextButton(onClick = { model.refresh(force = true) }, enabled = !state.busy) { Text("重新加载") }
             }
             if (profile != null) item {
                 val access = remember(account, model) { model.detailAccess(account) }

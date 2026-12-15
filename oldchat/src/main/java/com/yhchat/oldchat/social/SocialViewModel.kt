@@ -7,6 +7,7 @@ import com.yhchat.canary.data.model.Contact
 import com.yhchat.oldchat.api.Moment
 import com.yhchat.oldchat.api.MomentComment
 import com.yhchat.oldchat.api.SocialProfile
+import com.yhchat.oldchat.cache.Reads
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,9 +65,14 @@ class SocialViewModel @Inject constructor(private val provider: ChatProvider) : 
         }
     }
 
-    fun refresh(friendsOnly: Boolean = mutable.value.friendsOnly) = runAction {
-        target?.let { mutable.value = mutable.value.copy(profile = provider.profile(owner, it)) }
-        loadPage(null, friendsOnly)
+    fun refresh(friendsOnly: Boolean = mutable.value.friendsOnly, force: Boolean = false) = runAction {
+        suspend fun profile() {
+            target?.let { mutable.value = mutable.value.copy(profile = provider.profile(owner, it)) }
+        }
+        Reads.localOnly { profile() }
+        Reads.localOnly { loadPage(null, friendsOnly) }
+        if (force) Reads.force { profile(); loadPage(null, friendsOnly) }
+        else { profile(); loadPage(null, friendsOnly) }
     }
 
     fun loadMore() = runAction {

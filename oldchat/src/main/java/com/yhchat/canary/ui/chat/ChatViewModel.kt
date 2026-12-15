@@ -91,6 +91,7 @@ class ChatViewModel @Inject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val pagedMessages = pagingChat.filterNotNull().flatMapLatest { chat ->
+        var initialWindow = true
         Pager(
             config = PagingConfig(
                 pageSize = 20,
@@ -100,7 +101,8 @@ class ChatViewModel @Inject constructor(
                 maxSize = 100
             ),
             pagingSourceFactory = {
-                ProviderHistorySource(provider, chat.id, chat.type).also {
+                ProviderHistorySource(provider, chat.id, chat.type, initialWindow).also {
+                    initialWindow = false
                     if (pagingChat.value === chat) pagingSource = it
                 }
             }

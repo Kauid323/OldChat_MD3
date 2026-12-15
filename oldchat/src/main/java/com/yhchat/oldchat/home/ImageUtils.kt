@@ -6,12 +6,19 @@ import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
+import com.yhchat.oldchat.cache.MediaCache
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okio.buffer
+import okio.source
 
 /**
  * 图片加载工具类
  * 支持多种图片格式包括 GIF、AVIF、WEBP、SVG 等
  */
 object ImageUtils {
+    internal fun install(context: Context) {
+        coil.Coil.setImageLoader(createImageLoader(context.applicationContext))
+    }
     /** 独立长图导出时等待所有图片请求结束，并关闭淡入和硬件位图。 */
     interface ImageExportContext {
         val imageExportListener: ImageRequest.Listener
@@ -43,7 +50,9 @@ object ImageUtils {
      * 创建支持多格式的ImageLoader
      */
     fun createImageLoader(context: Context): ImageLoader {
+        val resources = MediaCache.active
         return ImageLoader.Builder(context)
+            .diskCache(null)
             .components {
                 if (android.os.Build.VERSION.SDK_INT >= 28) {
                     add(ImageDecoderDecoder.Factory())
@@ -56,15 +65,16 @@ object ImageUtils {
                 okhttp3.OkHttpClient.Builder()
                     .addInterceptor { chain ->
                         val request = chain.request()
-                        val host = request.url.host
-                        val imageRequest = if (host.equals("jwznb.com", ignoreCase = true) ||
-                            host.endsWith(".jwznb.com", ignoreCase = true)) {
-                            request.newBuilder()
-                                .header("Referer", "https://myapp.jwznb.com")
-                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")
-                                .build()
-                        } else request
-                        chain.proceed(imageRequest)
+                        if (resources == null || MediaCache.active !== resources) throw java.io.IOException("旧聊账号已切换")
+                        val asset = resources.load(request.url.toString())
+                        val body = object : okhttp3.ResponseBody() {
+                            private val stream = asset.file.source().buffer()
+                            override fun contentType() = asset.mime?.toMediaTypeOrNull()
+                            override fun contentLength() = asset.file.length()
+                            override fun source() = stream
+                        }
+                        okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(200).message("OK").body(body).build()
                     }
                     .build()
             }

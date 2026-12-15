@@ -9,6 +9,7 @@ import com.yhchat.canary.ui.components.AnimatedBottomNavigationBar
 import com.yhchat.canary.ui.components.NavigationItem
 import com.yhchat.canary.ui.components.rememberScrollAwareNavigationState
 import com.yhchat.canary.ui.components.ImageViewer
+import com.yhchat.oldchat.cache.Reads
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.*
@@ -178,17 +179,23 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
     var reload by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
-    suspend fun load() {
+    suspend fun fetchDirectory() {
+        if (contacts) people = provider.contacts(account) else dialogs = provider.conversations(account)
+    }
+    suspend fun load(force: Boolean = false) {
         try {
-            if (contacts) people = provider.contacts(account) else dialogs = provider.conversations(account)
+            if (loading) Reads.localOnly { fetchDirectory(); loading = false }
+            if (force) Reads.force { fetchDirectory() } else fetchDirectory()
             failure = null
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { failure = e.message ?: "加载失败" }
         finally { loading = false }
     }
     LaunchedEffect(owner, reload) {
+        var manual = reload > 0
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (contacts) load() else provider.updates(account).collect { load() }
+            if (contacts) { load(manual); manual = false }
+            else provider.updates(account).collect { load(manual); manual = false }
         }
     }
     fun perform(block: suspend () -> Unit) {

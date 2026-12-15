@@ -13,7 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
+import com.yhchat.canary.ui.chat.media.AttachmentDownload
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
@@ -145,7 +145,7 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
     val membersLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         execute { refresh() }
     }
-    LaunchedEffect(chat) { execute { refresh() } }
+    LaunchedEffect(chat) { execute { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; refresh() } }
     if (files) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { files = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize()) { GroupFiles(access, chat) { files = false } }
@@ -288,7 +288,8 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
 }
 @Composable
 private fun GroupFiles(access: OldAccess, chat: Long, close: () -> Unit) {
-    val handler = LocalUriHandler.current
+    val context = LocalContext.current.applicationContext
+    val download = remember(context) { AttachmentDownload(context) }
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
     var keyword by remember { mutableStateOf("") }
@@ -330,7 +331,7 @@ private fun GroupFiles(access: OldAccess, chat: Long, close: () -> Unit) {
                                 val ref = "ocmedia://$chat/${row.getLong("media_id")}/orig"
                                 val link = access.run { api, session -> api.avatars(session, listOf(ref))[ref] }
                                 check(!link.isNullOrBlank()) { "文件不可用或已过期" }
-                                handler.openUri(link)
+                                download.openOrDownload(link, row.text("name"))
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { error = "无法打开该文件，请检查文件是否过期" }
                         }

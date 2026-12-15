@@ -48,7 +48,7 @@ fun OldAccountPanel(access: OldAccess, onChanged: () -> Unit) {
             finally { busy = false }
         }
     }
-    LaunchedEffect(access) { perform(false) { refresh(); "" } }
+    LaunchedEffect(access) { perform(false) { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; refresh(); "" } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { photo ->
         if (photo != null) perform {
             val id = access.upload(photo)
@@ -82,7 +82,7 @@ fun OldAccountPanel(access: OldAccess, onChanged: () -> Unit) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (status.isNotBlank()) {
             Text(status)
-            TextButton(enabled = !busy, onClick = { perform(false) { refresh(); "" } }) { Text("刷新账户") }
+            TextButton(enabled = !busy, onClick = { perform(false) { com.yhchat.oldchat.cache.Reads.force { refresh() }; "" } }) { Text("刷新账户") }
         }
     }
     uid?.let { value ->

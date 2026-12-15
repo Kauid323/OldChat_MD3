@@ -107,7 +107,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.net.URL
+import com.yhchat.oldchat.cache.MediaCache
 import java.util.zip.GZIPInputStream
 
 @Composable
@@ -921,22 +921,8 @@ internal fun isTgsUrl(url: String): Boolean {
 
 internal suspend fun loadTgsAsLottieJson(context: Context, imageUrl: String): String? {
     return withContext(Dispatchers.IO) {
-        var connection: java.net.HttpURLConnection? = null
         try {
-            val request = (URL(imageUrl).openConnection() as java.net.HttpURLConnection)
-            connection = request
-            request.apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                if (imageUrl.contains(".jwznb.com")) {
-                    setRequestProperty("Referer", "https://myapp.jwznb.com")
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")
-                }
-                connect()
-            }
-
-            request.inputStream.use { input ->
+            MediaCache.load(imageUrl).file.inputStream().use { input ->
                 GZIPInputStream(input).bufferedReader(Charsets.UTF_8).use { reader ->
                     reader.readText()
                 }
@@ -945,8 +931,6 @@ internal suspend fun loadTgsAsLottieJson(context: Context, imageUrl: String): St
             throw e
         } catch (_: Exception) {
             null
-        } finally {
-            connection?.disconnect()
         }
     }
 }
@@ -973,14 +957,14 @@ private fun downloadImageToGallery(context: Context, imageUrl: String, destinati
     CoroutineScope(Dispatchers.IO).launch {
         try {
             val resolver = context.contentResolver
-            val connection = URL(imageUrl).openConnection().apply { connectTimeout = 15000; readTimeout = 30000 }
-            connection.getInputStream().buffered().use { input ->
+            val asset = MediaCache.load(imageUrl)
+            asset.file.inputStream().buffered().use { input ->
                 if (destination != null) {
                     checkNotNull(resolver.openOutputStream(destination)).use { output -> check(input.copyTo(output) > 0) }
                 } else {
                     val store = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                     val mime = java.net.URLConnection.guessContentTypeFromStream(input)?.takeIf { it.startsWith("image/") }
-                        ?: connection.contentType?.substringBefore(';')?.takeIf { it.startsWith("image/") }
+                        ?: asset.mime?.takeIf { it.startsWith("image/") }
                         ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(imageUrl.substringBefore('?').substringAfterLast('.').lowercase())?.takeIf { it.startsWith("image/") }
                         ?: "image/jpeg"
                     val values = android.content.ContentValues().apply {
@@ -1017,19 +1001,11 @@ private fun shareImage(context: Context, imageUrl: String) {
         try {
             val cacheDir = File(context.cacheDir, "viewer-share").apply { mkdirs() }
 
-            val url = URL(imageUrl)
-            val connection = url.openConnection() as java.net.HttpURLConnection
-            connection.instanceFollowRedirects = true
-            if (imageUrl.contains(".jwznb.com")) {
-                connection.setRequestProperty("Referer", "https://myapp.jwznb.com")
-                connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")
-            }
-            connection.connect()
-
-            val ext = extensionForContentType(connection.contentType)
+            val asset = MediaCache.load(imageUrl)
+            val ext = extensionForContentType(asset.mime)
             val tempFile = File(cacheDir, "share_${System.currentTimeMillis()}.$ext")
 
-            connection.inputStream.use { input ->
+            asset.file.inputStream().use { input ->
                 FileOutputStream(tempFile).use { output ->
                     input.copyTo(output)
                 }

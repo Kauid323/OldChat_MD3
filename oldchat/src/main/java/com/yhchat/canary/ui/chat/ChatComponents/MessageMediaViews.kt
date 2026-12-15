@@ -61,6 +61,9 @@ import com.yhchat.canary.ui.chat.media.VoicePlayback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.yhchat.oldchat.cache.MediaCache
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 
 fun formatFileSize(bytes: Long): String = when {
     bytes < 1024 -> "${bytes}B"
@@ -87,10 +90,14 @@ internal fun FileMessageView(
         mutableStateOf<DownloadState>(if (id == 0L) DownloadState.Idle else DownloadState.Downloading(null))
     }
     var busy by remember(messageId) { mutableStateOf(false) }
-    LaunchedEffect(messageId, id) {
+    LaunchedEffect(messageId, fileUrl, id) {
         val currentId = id
-        if (currentId == 0L) return@LaunchedEffect
         try {
+            if (currentId == 0L) {
+                val restored = download.existing(fileUrl)
+                if (restored != null && id == 0L && !busy) id = restored
+                return@LaunchedEffect
+            }
             do {
                 val status = download.query(currentId)
                 if (id != currentId) return@LaunchedEffect
@@ -246,9 +253,18 @@ internal fun VideoMessageView(
     if (showPlayer) {
         Dialog(onDismissRequest = { showPlayer = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             var loading by remember { mutableStateOf(true) }
+            var local by remember(videoUrl) { mutableStateOf<Uri?>(null) }
+            LaunchedEffect(videoUrl) {
+                try {
+                    val resources = MediaCache.current()
+                    val file = withContext(Dispatchers.IO) { resources.load(videoUrl).file }
+                    if (resources === MediaCache.active) local = Uri.fromFile(file) else showPlayer = false
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { showPlayer = false; onError("视频下载失败，请稍后重试") }
+            }
             LifecycleStartEffect(Unit) { onStopOrDispose { showPlayer = false } }
             Box(Modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
-                AndroidView(
+                if (local != null) AndroidView(
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                     factory = { context ->
                         VideoView(context).apply {
@@ -259,7 +275,7 @@ internal fun VideoMessageView(
                                 onError("视频播放失败，请稍后重试")
                                 true
                             }
-                            setVideoURI(Uri.parse(videoUrl))
+                            setVideoURI(local)
                         }
                     },
                     onReset = null,

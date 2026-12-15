@@ -7,6 +7,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.webkit.MimeTypeMap
+import com.yhchat.oldchat.cache.MediaCache
+import com.yhchat.oldchat.cache.Resources
+import kotlinx.coroutines.delay
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -22,7 +26,47 @@ internal sealed interface DownloadState {
 internal class AttachmentDownload(private val context: Context) {
     private val manager get() = checkNotNull(context.getSystemService(DownloadManager::class.java))
 
+    private fun existing(resources: Resources, key: String): Long? {
+        val id = resources.store.read("downloads/$key")?.optLong("id") ?: return null
+        val state = runCatching { status(id) }.getOrNull()
+        if (state is DownloadState.Downloading) return id
+        if (state is DownloadState.Completed && runCatching {
+                context.contentResolver.openFileDescriptor(state.uri, "r")?.use { true } == true
+            }.getOrDefault(false)) return id
+        resources.store.remove("downloads/$key")
+        return null
+    }
+
+    fun available(resources: Resources, key: String) = synchronized(resources) { existing(resources, key) != null }
+
+    suspend fun existing(url: String): Long? = withContext(Dispatchers.IO) {
+        val resources = MediaCache.current()
+        synchronized(resources) { existing(resources, resources.key(url)) }
+    }
+
     suspend fun start(url: String, fileName: String): Long = withContext(Dispatchers.IO) {
+        val resources = MediaCache.current()
+        val key = resources.key(url)
+        synchronized(resources) {
+            existing(resources, key) ?: enqueue(url, fileName).also { id ->
+                resources.store.save("downloads/$key", JSONObject().put("id", id))
+            }
+        }
+    }
+
+    suspend fun openOrDownload(url: String, fileName: String) {
+        val resources = MediaCache.current()
+        val id = start(url, fileName)
+        while (resources === MediaCache.active) {
+            when (val state = query(id)) {
+                is DownloadState.Completed -> { if (resources === MediaCache.active) open(state); return }
+                is DownloadState.Downloading -> delay(600L)
+                else -> error("文件下载失败")
+            }
+        }
+    }
+
+    private fun enqueue(url: String, fileName: String): Long {
         val name = fileName.substringAfterLast('/').substringAfterLast('\\')
             .filterNot(Char::isISOControl).trim().trimStart('.').ifBlank { "文件" }
         val request = DownloadManager.Request(Uri.parse(url))
@@ -36,12 +80,14 @@ internal class AttachmentDownload(private val context: Context) {
         } else {
             request.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, path)
         }
-        manager.enqueue(request).also { check(it > 0) }
+        return manager.enqueue(request).also { check(it > 0) }
     }
 
     suspend fun cancel(id: Long) = withContext(Dispatchers.IO) { manager.remove(id) }
 
-    suspend fun query(id: Long): DownloadState = withContext(Dispatchers.IO) {
+    suspend fun query(id: Long): DownloadState = withContext(Dispatchers.IO) { status(id) }
+
+    private fun status(id: Long): DownloadState =
         manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
             if (!cursor.moveToFirst()) return@use DownloadState.Error
             fun value(column: String) = cursor.getLong(cursor.getColumnIndexOrThrow(column))
@@ -58,7 +104,6 @@ internal class AttachmentDownload(private val context: Context) {
                 }
             }
         } ?: DownloadState.Error
-    }
 
     suspend fun open(file: DownloadState.Completed) {
         withContext(Dispatchers.IO) {

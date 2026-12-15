@@ -5,6 +5,8 @@ import android.media.MediaPlayer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.yhchat.oldchat.cache.MediaCache
+import kotlinx.coroutines.*
 
 /** At most one voice note can own the player. All callbacks run on the main thread. */
 internal class VoicePlayback {
@@ -13,6 +15,7 @@ internal class VoicePlayback {
     var state by mutableStateOf(State.Idle)
         private set
     private var player: MediaPlayer? = null
+    private var preparing: Job? = null
 
     fun toggle(url: String, onError: (String) -> Unit) {
         fun fail() {
@@ -52,14 +55,25 @@ internal class VoicePlayback {
                         if (player === source) fail()
                         true
                     }
-                    next.setDataSource(url)
-                    next.prepareAsync()
+                    val resources = MediaCache.current()
+                    preparing = CoroutineScope(Dispatchers.Main).launch {
+                        try {
+                            val file = withContext(Dispatchers.IO) { resources.load(url).file }
+                            if (player === next && MediaCache.active === resources) {
+                                next.setDataSource(file.absolutePath)
+                                next.prepareAsync()
+                            }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { if (player === next) fail() }
+                    }
                 }
             }
         } catch (_: Exception) { fail() }
     }
 
     fun release() {
+        preparing?.cancel()
+        preparing = null
         if (active === this) active = null
         val previous = player
         player = null

@@ -7,7 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
-import java.net.URL
+import com.yhchat.oldchat.cache.MediaCache
 import java.security.MessageDigest
 
 /**
@@ -36,7 +36,7 @@ object LivePhotoUtil {
      */
     suspend fun extractLivePhotoVideo(context: Context, imageUrl: String): File? = withContext(Dispatchers.IO) {
         try {
-            val cacheKey = md5(imageUrl)
+            val cacheKey = md5("${MediaCache.active?.store?.owner}:$imageUrl")
             val cachedVideoFile = File(context.cacheDir, "live_video_$cacheKey.mp4")
             if (cachedVideoFile.exists() && cachedVideoFile.length() > 1024) {
                 return@withContext cachedVideoFile
@@ -69,7 +69,7 @@ object LivePhotoUtil {
             }
             null
         } catch (e: Exception) {
-            Log.e(TAG, "提取 Live Photo 失败: $imageUrl", e)
+            Log.e(TAG, "提取 Live Photo 失败")
             null
         }
     }
@@ -146,24 +146,7 @@ object LivePhotoUtil {
             }
             tempFile.takeIf { it.exists() }
         } else {
-            // 网络图片下载到缓存临时文件
-            val tempFile = File(context.cacheDir, "live_net_${md5(imageUrl)}.tmp")
-            if (tempFile.exists() && tempFile.length() > 0) return tempFile
-
-            val connection = (URL(imageUrl).openConnection() as java.net.HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                if (imageUrl.contains(".jwznb.com")) {
-                    setRequestProperty("Referer", "https://myapp.jwznb.com")
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")
-                }
-                connect()
-            }
-            connection.inputStream.use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    input.copyTo(output)
-                }
-            }
-            tempFile.takeIf { it.exists() }
+            MediaCache.load(imageUrl).file
         }
     }
 

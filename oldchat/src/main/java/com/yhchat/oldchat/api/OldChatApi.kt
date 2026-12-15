@@ -7,6 +7,8 @@ import org.json.JSONObject
 import java.security.SecureRandom
 
 class Session(val token: String, val userId: Long, val name: String) {
+    internal lateinit var api: OldChatApi
+    internal lateinit var cache: com.yhchat.oldchat.cache.AccountCache
     internal val links = MediaLinks()
     @Volatile internal var friendSnapshot: Pair<Long, List<Friend>>? = null
 }
@@ -87,7 +89,16 @@ class OldChatApi(internal val rpc: Rpc) {
 
     internal fun uploadPhoto(session: Session, file: java.io.File, image: Upload, checkActive: () -> Unit): JSONObject {
         require(image.kind == MediaKind.IMAGE)
-        return rpc.uploadMedia(session, file, image) { checkActive() }
+        return rpc.uploadMedia(session, file, image) { checkActive() }.also { result ->
+            val id = result.optLong("media_id")
+            if (id > 0) retainUpload(0, id, file, image)
+        }
+    }
+
+    private fun retainUpload(chat: Long, id: Long, file: java.io.File, upload: Upload) {
+        try {
+            (rpc as? com.yhchat.oldchat.cache.AccountCache)?.resources?.seed(MediaKey(chat, id).identity, file, upload.mime)
+        } catch (_: java.io.IOException) { }
     }
 
     fun login(identifier: String, password: String, model: String, os: String): Session {
@@ -132,11 +143,11 @@ class OldChatApi(internal val rpc: Rpc) {
             Friend(id, name, user.avatarRef(), row.optLong("chat_id"), user.text("title").ifBlank { user.text("user_title") }, user.text("title_color"))
         }.distinctBy { it.id }
 
-        .also { session.friendSnapshot = System.nanoTime() to it }
+        .also { if (!com.yhchat.oldchat.cache.Reads.local) session.friendSnapshot = System.nanoTime() to it }
 
     fun dialogFriends(session: Session): List<Friend> {
         val previous = session.friendSnapshot
-        if (previous != null && System.nanoTime() - previous.first < 120_000_000_000L) return previous.second
+        if (previous != null && !com.yhchat.oldchat.cache.Reads.refresh && System.nanoTime() - previous.first < 120_000_000_000L) return previous.second
         return try { friends(session) } catch (e: RpcException) {
             if (e.code == "UNAUTHORIZED") throw e
             previous?.second.orEmpty()
@@ -198,6 +209,7 @@ class OldChatApi(internal val rpc: Rpc) {
     fun sendMedia(session: Session, chatId: Long, file: java.io.File, media: Upload, progress: (Float) -> Unit) {
         require(chatId > 0)
         val id = rpc.uploadMedia(session, file, media, progress).requireMediaId()
+        retainUpload(chatId, id, file, media)
         progress(0.98f)
         val params = media.messageParams(chatId, id, file.length())
             .put("random_id", (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1))

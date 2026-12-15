@@ -2,6 +2,8 @@ package com.yhchat.oldchat.api
 
 import com.yhchat.oldchat.Rpc
 import com.yhchat.oldchat.RpcException
+import com.yhchat.oldchat.cache.AccountCache
+import com.yhchat.oldchat.cache.Reads
 import com.yhchat.oldchat.wire.OLDCHAT_ORIGIN
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
@@ -42,7 +44,9 @@ internal fun JSONObject.parseMedia(type: Int, body: String): Media? {
         dimension("w", "width"), dimension("h", "height"))
 }
 
-private data class MediaKey(val chat: Long, val id: Long, val kind: String = "orig")
+internal data class MediaKey(val chat: Long, val id: Long, val kind: String = "orig") {
+    val identity get() = "media:$chat:$id:$kind"
+}
 
 private fun String.avatarKey(): MediaKey? {
     toLongOrNull()?.takeIf { it > 0 }?.let { return MediaKey(0, it) }
@@ -110,11 +114,24 @@ internal class MediaLinks {
     }
 
     private fun fetch(rpc: Rpc, account: Session, keys: List<MediaKey>): Map<MediaKey, String?> {
+        if (Reads.local) return resolveKeys(rpc, account, keys)
+        return synchronized(this) { resolveKeys(rpc, account, keys) }
+    }
+
+    private fun resolveKeys(rpc: Rpc, account: Session, keys: List<MediaKey>): Map<MediaKey, String?> {
         if (keys.isEmpty()) return emptyMap()
         val now = System.currentTimeMillis()
         val results = synchronized(cache) {
             keys.distinct().filter { (cache[it]?.expiry ?: 0L) > now }.associateWith { cache[it]?.url }.toMutableMap()
         }
+        val disk = (rpc as? AccountCache)?.resources
+        if (disk != null) for (key in keys.distinct()) {
+            if (key in results) continue
+            val (url, expires) = disk.cachedLink(key.identity, now) ?: continue
+            results[key] = url
+            synchronized(cache) { cache[key] = Link(url, maxOf(expires, now + 30_000L)) }
+        }
+        if (Reads.local) return results
         val groups = keys.distinct().filterNot { it in results }.groupBy { it.chat to it.kind }
         for ((scope, group) in groups) for (batch in group.chunked(50)) {
             val (chat, kind) = scope
@@ -139,9 +156,10 @@ internal class MediaLinks {
                 }.firstOrNull()?.toString() ?: continue
                 val ttl = row.optLong("ttl_ms").takeIf { it > 0 } ?: row.optLong("expires_at", now + 240_000L) - now
                 val expiry = now + ttl.coerceIn(0L, 3_600_000L)
-                synchronized(cache) {
-                    cache[MediaKey(chat, id, kind)] = Link(url, expiry - minOf(30_000L, ttl.coerceAtLeast(0L) / 4))
-                }
+                val key = MediaKey(chat, id, kind)
+                val validUntil = expiry - minOf(30_000L, ttl.coerceAtLeast(0L) / 4)
+                synchronized(cache) { cache[key] = Link(url, validUntil) }
+                try { disk?.register(key.identity, url, validUntil) } catch (_: java.io.IOException) { }
             }
             synchronized(cache) {
                 for (id in missing) {

@@ -99,7 +99,8 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
         val page = access.call("chat.members.diff", params().put("since_ver", cursor).put("limit", 200))
         val users = page.rows("users").associateBy { it.optLong("user_id") }
         val urls = access.run { api, session -> api.avatars(session, users.values.map { it.avatarRef() }) }
-        val merged = if (cursor == 0L) linkedMapOf<Long, MemberRow>() else members.associateByTo(linkedMapOf()) { it.id }
+        // The repository has already applied the delta and removed departed members.
+        val merged = linkedMapOf<Long, MemberRow>()
         for (row in page.rows("members")) {
             val id = row.optLong("user_id")
             if (id <= 0) continue
@@ -132,7 +133,7 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
             finally { busy = false }
         }
     }
-    LaunchedEffect(chat) { execute { refresh() } }
+    LaunchedEffect(chat) { execute { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; refresh() } }
     val role = info.optInt("my_role", info.optJSONObject("my_member")?.optInt("role") ?: 0)
     var isSearching by rememberSaveable { mutableStateOf(false) }
     var searchKeyword by rememberSaveable { mutableStateOf("") }

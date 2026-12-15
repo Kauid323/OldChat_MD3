@@ -29,7 +29,7 @@ class OldChatSocket {
     private val client = OkHttpClient.Builder().followRedirects(false)
         .pingInterval(25, TimeUnit.SECONDS).build()
 
-    fun events(token: String): Flow<Long?> = callbackFlow<Long?> {
+    fun events(token: String): Flow<JSONObject> = callbackFlow<JSONObject> {
         val noise = transport.socketSession()
         ensureActive()
         val ready = CompletableDeferred<Unit>()
@@ -46,18 +46,13 @@ class OldChatSocket {
                 try {
                     require(bytes.size <= 8 * 1024 * 1024)
                     val frame = JSONObject(noise.open(bytes.toByteArray()).decodeToString())
-                    val chat = frame.optLong("chat_id").takeIf { it > 0 }
                     when (frame.optString("type")) {
                         "hello_ok" -> ready.complete(Unit)
                         "error" -> throw RpcException(frame.optString("err"), "旧聊实时连接失败")
-                        "upd" -> Unit // One batch can affect several direct conversations.
-                        "msg", "msg_edit", "msg_delete", "chat" -> {
-                            if (ready.isCompleted && trySend(chat).isFailure) close()
-                            return
-                        }
+                        "upd", "msg", "msg_edit", "msg_delete", "chat" -> Unit
                         else -> return
                     }
-                    if (ready.isCompleted && trySend(null).isFailure) close()
+                    if (ready.isCompleted && trySend(frame).isFailure) close()
                 } catch (e: Exception) {
                     close(e)
                 }

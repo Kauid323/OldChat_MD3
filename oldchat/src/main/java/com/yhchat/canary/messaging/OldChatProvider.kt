@@ -9,6 +9,8 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import com.yhchat.oldchat.wire.OldChatTransport
+import com.yhchat.oldchat.cache.AccountCache
+import com.yhchat.oldchat.cache.LocalStore
 import com.yhchat.oldchat.api.Moment
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
@@ -43,11 +45,11 @@ import javax.inject.Singleton
 object MessagingModule {
     @Provides @Singleton
     fun provideChatProvider(@ApplicationContext context: Context): ChatProvider =
-        OldChatProvider(OldChatApi(OldChatTransport()), OldChatSessionStore(context), context)
+        OldChatProvider(OldChatTransport(), OldChatSessionStore(context), context)
 }
 
 internal class OldChatProvider(
-    private val api: OldChatApi,
+    private val transport: OldChatTransport,
     private val store: OldChatSessionStore,
     private val context: Context
 ) : ChatProvider {
@@ -71,7 +73,10 @@ internal class OldChatProvider(
                         socket.events(current.token).catch { error ->
                             if (error is RpcException && error.code == "UNAUTHORIZED") expire(current)
                             else if (error !is Exception || error is CancellationException) throw error
-                        }.collect { chat ->
+                        }.collect { frame ->
+                            if (session !== current) return@collect
+                            current.cache.event(frame)
+                            val chat = frame.optLong("chat_id").takeIf { it > 0 && frame.optString("type") != "upd" }
                             connected.value = current
                             backoff = 1_000L
                             emit(Update(current, chat))
@@ -100,7 +105,7 @@ internal class OldChatProvider(
             }
         }
         send(Unit)
-        val interval = if (isList) 15_000L else 4_000L
+        val interval = 15_000L
         var elapsed = 0L
         while (isActive && current === session) {
             delay(interval)
@@ -123,6 +128,17 @@ internal class OldChatProvider(
     override fun owns(id: String) = id.startsWith("oldchat:")
 
     private fun publish(value: Session?) {
+        if (value != null) {
+            val disk = LocalStore(context.noBackupFilesDir, value.userId)
+            value.cache = AccountCache(disk, transport)
+            value.api = OldChatApi(value.cache)
+        }
+        com.yhchat.oldchat.cache.MediaCache.active = value?.cache?.resources?.also { resources ->
+            resources.downloadAvailable = { key ->
+                com.yhchat.canary.ui.chat.media.AttachmentDownload(context).available(resources, key)
+            }
+        }
+        com.yhchat.oldchat.home.ImageUtils.install(context)
         sessions.value = value
         active.value = value?.key
     }
@@ -135,7 +151,7 @@ internal class OldChatProvider(
 
     override suspend fun login(identifier: String, password: String) = withContext(Dispatchers.IO) {
         lock.withLock {
-            val result = api.login(identifier, password, Build.MODEL, "Android ${Build.VERSION.RELEASE}")
+            val result = OldChatApi(transport).login(identifier, password, Build.MODEL, "Android ${Build.VERSION.RELEASE}")
             store.save(result)
             publish(result)
         }
@@ -148,7 +164,7 @@ internal class OldChatProvider(
             publish(null)
             old
         }
-        if (previous != null) runCatching { api.logout(previous) }
+        if (previous != null) runCatching { previous.api.logout(previous) }
         Unit
     }
 
@@ -168,7 +184,7 @@ internal class OldChatProvider(
     }
 
     override fun access(owner: String) = object : com.yhchat.oldchat.api.OldAccess {
-        override suspend fun <T> run(block: (OldChatApi, Session) -> T): T = request(owner) { block(api, it) }
+        override suspend fun <T> run(block: (OldChatApi, Session) -> T): T = request(owner) { block(it.api, it) }
         override suspend fun upload(uri: Uri): String {
             var id = 0L
             withPhotos(owner, listOf(uri), false) { _, photos -> id = photos.single().requireMediaId() }
@@ -176,7 +192,7 @@ internal class OldChatProvider(
         }
     }
 
-    override suspend fun profile(user: String, target: Long) = request(user) { api.social.profile(it, target) }
+    override suspend fun profile(user: String, target: Long) = request(user) { it.api.social.profile(it, target) }
 
     private suspend fun withPhotos(user: String, photos: List<Uri>, avatar: Boolean, moment: Boolean = false,
                                    send: (Session, List<org.json.JSONObject>) -> Unit) {
@@ -192,7 +208,7 @@ internal class OldChatProvider(
                     require(!avatar || file.length() <= 5L * 1024 * 1024) { "头像不能超过 5 MB" }
                     val ready = if (moment) prepareMomentPhoto(file, image) else image
                     checkActive()
-                    results += api.uploadPhoto(account, file, ready, ::checkActive)
+                    results += account.api.uploadPhoto(account, file, ready, ::checkActive)
                 }
             }
             checkActive()
@@ -201,20 +217,21 @@ internal class OldChatProvider(
     }
 
     override suspend fun editProfile(user: String, name: String?, bio: String?, avatar: Uri?) =
-        withPhotos(user, listOfNotNull(avatar), true) { account, photos -> api.social.edit(account, name, bio, photos.firstOrNull()?.requireMediaId()) }
+        withPhotos(user, listOfNotNull(avatar), true) { account, photos -> account.api.social.edit(account, name, bio, photos.firstOrNull()?.requireMediaId()) }
 
     override suspend fun moments(user: String, target: Long?, before: Long?, friendsOnly: Boolean) =
-        request(user) { api.social.moments(it, target, before, friendsOnly) }
+        request(user) { it.api.social.moments(it, target, before, friendsOnly) }
 
     override suspend fun post(user: String, body: String, photos: List<Uri>, visibility: Int) =
-        withPhotos(user, photos, false, moment = true) { account, results -> api.social.post(account, body, results, visibility) }
+        withPhotos(user, photos, false, moment = true) { account, results -> account.api.social.post(account, body, results, visibility) }
 
-    override suspend fun like(user: String, moment: Moment) = request(user) { api.social.like(it, moment) }
+    override suspend fun like(user: String, moment: Moment) = request(user) { it.api.social.like(it, moment) }
     override suspend fun comment(user: String, id: Long, body: String, replyTo: Long?) =
-        request(user) { api.social.comment(it, id, body, replyTo) }
-    override suspend fun removeMoment(user: String, moment: Moment) = request(user) { api.social.remove(it, moment) }
+        request(user) { it.api.social.comment(it, id, body, replyTo) }
+    override suspend fun removeMoment(user: String, moment: Moment) = request(user) { it.api.social.remove(it, moment) }
 
     override suspend fun conversations(user: String) = request(user) { account ->
+        val api = account.api
         val dialogs = api.dialogs(account)
         val friends = if (dialogs.any { !it.group }) api.dialogFriends(account) else emptyList()
         val byId = friends.associateBy { it.id }
@@ -234,10 +251,11 @@ internal class OldChatProvider(
     }
 
     override suspend fun createGroup(user: String, name: String, isPublic: Boolean) = request(user) { account ->
-        api.createGroup(account, name, isPublic)?.let { "$user:$it" }
+        account.api.createGroup(account, name, isPublic)?.let { "$user:$it" }
     }
 
     override suspend fun contacts(user: String) = request(user) { account ->
+        val api = account.api
         val people = api.friends(account)
         val groups = api.dialogs(account).filter { it.group }
         val avatars = api.avatars(account, people.map { it.avatar } + groups.map { it.avatar })
@@ -253,12 +271,12 @@ internal class OldChatProvider(
     override suspend fun resolveChat(user: String, contact: Contact) = request(user) { account ->
         if (!contact.chatId.startsWith("$user:peer:")) contact.chatId else {
             val friend = Friend(contact.chatId.numericId(), contact.name, contact.avatarUrl, 0)
-            "$user:${api.openDirect(account, friend).id}"
+            "$user:${account.api.openDirect(account, friend).id}"
         }
     }
 
     private fun List<Message>.toChatMessages(chat: String, type: Int, account: Session): List<ChatMessage> {
-        val avatars = api.avatars(account, map { it.avatar })
+        val avatars = account.api.avatars(account, map { it.avatar })
         return map { it.toChatMessage(chat, type, account.userId, avatars[it.avatar].orEmpty()) }
     }
 
@@ -270,18 +288,18 @@ internal class OldChatProvider(
 
     override suspend fun history(chat: String, type: Int, before: String?) = request(chat) { account ->
         val anchor = before?.sequenceIn(chat) ?: 0L
-        api.history(account, chat.numericId(), anchor).filter { anchor == 0L || it.seq < anchor }
+        account.api.history(account, chat.numericId(), anchor).filter { anchor == 0L || it.seq < anchor }
             .toChatMessages(chat, type, account)
     }
 
     override suspend fun refreshAttachments(chat: String, type: Int, sequences: List<Long>) = request(chat) { account ->
-        api.refreshMedia(account, chat.numericId(), sequences).toChatMessages(chat, type, account)
+        account.api.refreshMedia(account, chat.numericId(), sequences).toChatMessages(chat, type, account)
     }
 
     override suspend fun findMessage(chat: String, type: Int, messageId: String) = request(chat) { account ->
         val seq = messageId.sequenceIn(chat)
         require(seq < Long.MAX_VALUE)
-        api.history(account, chat.numericId(), seq + 1).filter { it.seq == seq }
+        account.api.history(account, chat.numericId(), seq + 1).filter { it.seq == seq }
             .toChatMessages(chat, type, account).firstOrNull()
     }
 
@@ -299,7 +317,7 @@ internal class OldChatProvider(
             Quote(it.msgId.sequenceIn(chat), it.sender.chatId.sequenceIn("oldchat"), it.sender.name,
                 it.attachmentPreview(), kind)
         }
-        api.send(account, chat.numericId(), text, ref, mentions.map { it.sequenceIn("oldchat") })
+        account.api.send(account, chat.numericId(), text, ref, mentions.map { it.sequenceIn("oldchat") })
     }
 
     override suspend fun sendAttachment(chat: String, uri: android.net.Uri, kind: AttachmentKind, progress: (Float) -> Unit) {
@@ -311,7 +329,7 @@ internal class OldChatProvider(
             }
             withUploadFile(context, uri, kind, ::checkActive) { file, upload ->
                 checkActive()
-                api.sendMedia(account, chat.numericId(), file, upload) { fraction ->
+                account.api.sendMedia(account, chat.numericId(), file, upload) { fraction ->
                     checkActive()
                     progress(fraction)
                 }
@@ -323,23 +341,25 @@ internal class OldChatProvider(
         require(message.chatId == chat && message.sender.chatId == account.key && message.msgDeleteTime == null) {
             "只能撤回自己在当前会话发送的消息"
         }
-        api.recall(account, chat.numericId(), message.msgId.sequenceIn(chat))
+        account.api.recall(account, chat.numericId(), message.msgId.sequenceIn(chat))
     }
 
     override suspend fun setMuted(chat: String, muted: Boolean) = request(chat) { account ->
+        val api = account.api
         // setSettings writes folded too. Preserve the current setting from the server.
         val dialog = api.dialogs(account).firstOrNull { it.id == chat.numericId() } ?: error("会话不存在")
         api.setMuted(account, dialog, muted)
     }
 
     override suspend fun markConversationRead(chat: String) = request(chat) { account ->
+        val api = account.api
         val id = chat.numericId()
         val top = api.dialogs(account).firstOrNull { it.id == id }?.topSeq?.takeIf { it > 0 }
             ?: api.history(account, id).firstOrNull()?.seq ?: error("未找到可读消息")
         api.read(account, id, top)
     }
 
-    override suspend fun markRead(chat: String, sequence: Long) = request(chat) { api.read(it, chat.numericId(), sequence) }
+    override suspend fun markRead(chat: String, sequence: Long) = request(chat) { it.api.read(it, chat.numericId(), sequence) }
 
     private fun String.numericId() = substringAfterLast(':').toLong()
 }
