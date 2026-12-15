@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application>
+        <activity android:name="com.yhchat.oldchat.MiniStoreActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.EmojiStoreActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.GroupDiscoverActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.UserDetailActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.PublishMomentActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.CourtActivity" android:exported="false" />

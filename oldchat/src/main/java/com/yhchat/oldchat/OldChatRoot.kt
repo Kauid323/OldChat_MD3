@@ -193,6 +193,7 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
     val reveal = remember { Animatable(0f) }
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val closeSearch = { searching = false; query = ""; manager.clearFocus() }
     BackHandler(searching) { closeSearch() }
     LaunchedEffect(searching) {
@@ -215,6 +216,11 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
         var groupsExpanded by rememberSaveable { mutableStateOf(true) }
         LazyColumn(contentPadding = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).asPaddingValues()) {
             if (contacts) {
+                item("discover") {
+                    SettingsGroup(items = listOf({ SettingsItemCell(Icons.Default.Explore, "群发现", "搜索公开群或浏览推荐", {
+                        context.startActivity(context.destination<GroupDiscoverActivity>(account))
+                    }) }))
+                }
                 for (type in listOf(1, 2)) {
                     val rows = groups[type].orEmpty()
                     val expanded = if (type == 1) friendsExpanded else groupsExpanded
@@ -256,6 +262,9 @@ private fun Account(provider: ChatProvider, account: String, profile: (Long) -> 
             OldAccountPanel(access, provider, account, { profile(account.substringAfter(':').toLong()) }) {
                 SettingsGroup(items = listOf(
                     { SettingsItemCell(Icons.Default.Settings, "设置", "外观、聊天与交互、布局和通知", settings) },
+                    { SettingsItemCell(Icons.Default.EmojiEmotions, "表情包商店", "逛表情广场、管理我的收藏", {
+                        context.startActivity(context.destination<EmojiStoreActivity>(account))
+                    }) },
                     { SettingsItemCell(Icons.Default.Gavel, "公共法庭", "查看案件进度和审判员列表", openCourt) }
                 ))
             }

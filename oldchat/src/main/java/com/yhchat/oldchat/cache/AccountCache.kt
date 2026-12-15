@@ -159,6 +159,9 @@ internal class AccountCache(
                 }
             }
             "messages.search" -> snapshot("queries/$chat/${digest(method + p)}", 300_000)
+            "miniapp.store", "emoji.plaza" -> snapshot("catalog/$method/${digest(p.toString())}",
+                if (p.optInt("offset") == 0) 600_000 else 86_400_000)
+            "chats.discover" -> snapshot("discover/${digest(p.toString())}", 300_000)
             "messages.listFiles" -> {
                 val before = p.optLong("before_seq")
                 val key = "files/$chat/$before-${digest(method + p)}"
@@ -231,6 +234,15 @@ internal class AccountCache(
     }
     private fun changed(method: String, p: JSONObject, result: JSONObject) {
         val chat = p.optLong("chat_id")
+        if (method in setOf("chats.join", "chats.leave", "chats.dissolve")) {
+            val pending = method == "chats.join" && result.optString("status").equals("pending", true)
+            for (key in store.keys("discover")) {
+                val page = store.read("discover/$key") ?: continue
+                val item = page.rows("items").firstOrNull { it.optLong("chat_id") == chat } ?: continue
+                item.put("is_member", method == "chats.join" && !pending).put("join_pending", pending)
+                store.save("discover/$key", page)
+            }
+        }
         when {
             method.startsWith("moments.") -> changeMoment(method, p, result)
             method == "messages.send" -> {

@@ -2,6 +2,8 @@ package com.yhchat.canary.ui.chat
 
 import android.content.Context
 import com.yhchat.canary.messaging.attachmentPreview
+import com.yhchat.oldchat.EmojiStoreActivity
+import com.yhchat.oldchat.destination
 import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.Toast
@@ -100,6 +102,9 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     val useProvider = viewModel.usesProvider(chatId)
+    val stickers = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) viewModel.refreshLatestMessages()
+    }
     val groupDetails = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK &&
             result.data?.getStringExtra(ChatDetailsActivity.EXTRA_GROUP_ID) == chatId
@@ -1021,6 +1026,8 @@ fun ChatScreen(
         // 底部输入栏
             ChatInputBar(
                 basicActionsOnly = useProvider,
+                onStickerClick = if (useProvider) ({ stickers.launch(context.destination<EmojiStoreActivity>(userId)
+                    .putExtra("chat", chatId).putExtra("name", chatName)) }) else null,
                 onVoiceAttachment = if (useProvider) ({ uri -> viewModel.sendVoiceAttachment(chatId, uri) }) else null,
                 innerBlurModifier = inputInnerBlurModifier,
                 text = inputText,

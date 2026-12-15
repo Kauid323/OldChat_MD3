@@ -15,6 +15,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MiniPlayerTest {
+    @Test fun storeValidatesDigestAndManifestBeforeReplacingInstalledVersion() {
+        val packages = MiniPackages(RuntimeEnvironment.getApplication(), "oldchat:17")
+        fun cip(version: Int) = ByteArrayOutputStream().apply {
+            ZipOutputStream(this).use { zip ->
+                zip.putNextEntry(ZipEntry("manifest.json"))
+                zip.write("""{"name":"Demo","version":$version,"id":"demo"}""".toByteArray())
+                zip.putNextEntry(ZipEntry("main.lua")); zip.write("return ui.page{}".toByteArray())
+            }
+        }.toByteArray()
+        packages.install(cip(1).inputStream())
+        val bytes = cip(2)
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        assertThrows(IllegalArgumentException::class.java) { packages.install(bytes.inputStream(), "demo", 2, "bad") }
+        assertThrows(IllegalArgumentException::class.java) { packages.install(bytes.inputStream(), "another", 2, sha) }
+        assertThrows(IllegalArgumentException::class.java) { packages.install(bytes.inputStream(), "demo", 3, sha) }
+        assertEquals(1, packages.installed().single().version)
+        packages.install(bytes.inputStream(), "demo", 2, sha)
+        assertEquals(2, packages.installed().single().version)
+    }
+
     @Test fun installAndOpenCipWithRealStorageWidgetsAndDeferredNavigation() {
         val context = RuntimeEnvironment.getApplication()
         val packages = MiniPackages(context, "oldchat:16")

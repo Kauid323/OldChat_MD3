@@ -59,7 +59,9 @@ internal class Resources(val store: LocalStore) {
         }
     }
 
-    fun load(url: String): Asset = obtain(url) { temp ->
+    fun local(key: String): File? = if (key.matches(Regex("[0-9a-f]{64}"))) file(key).takeIf { it.length() > 0 } else null
+
+    fun load(url: String, limit: Long = Long.MAX_VALUE): Asset = obtain(url) { temp ->
         val remote = url.toHttpUrl()
         val connection = URL(remote.toString()).openConnection() as HttpURLConnection
         try {
@@ -70,11 +72,22 @@ internal class Resources(val store: LocalStore) {
             }
             if (connection.responseCode != 200) throw IOException("资源不可用 (${connection.responseCode})")
             val length = connection.contentLengthLong
-            val count = connection.inputStream.use { input -> temp.outputStream().use { input.copyTo(it) } }
+            require(length <= limit) { "资源超过大小限制" }
+            var count = 0L
+            connection.inputStream.use { input -> temp.outputStream().use { out ->
+                val buffer = ByteArray(32768)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    count += n
+                    require(count <= limit) { "资源超过大小限制" }
+                    out.write(buffer, 0, n)
+                }
+            } }
             if (length >= 0 && count != length) throw IOException("资源下载不完整")
             connection.contentType?.substringBefore(';')
         } finally { connection.disconnect() }
-    }
+    }.also { require(it.file.length() <= limit) { "资源超过大小限制" } }
 }
 
 internal object MediaCache {

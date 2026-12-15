@@ -98,6 +98,7 @@ fun ChatInputBar(
     modifier: Modifier = Modifier,
     placeholder: String = "输入消息...",
     onImageClick: (() -> Unit)? = null,
+    onStickerClick: (() -> Unit)? = null,
     onFileClick: (() -> Unit)? = null,
     onCameraClick: (() -> Unit)? = null,
     onVideoClick: (() -> Unit)? = null,
@@ -504,6 +505,7 @@ fun ChatInputBar(
             AttachmentMenu(
                 expanded = showAttachMenu,
                 onDismissRequest = { showAttachMenu = false },
+                onStickerClick = onStickerClick?.let { action -> { showAttachMenu = false; action() } },
                 onImageClick = {
                     onImageClick?.invoke()
                     showAttachMenu = false

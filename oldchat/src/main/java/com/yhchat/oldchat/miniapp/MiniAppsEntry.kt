@@ -21,6 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Storefront
+import com.yhchat.oldchat.MiniStoreActivity
+import com.yhchat.oldchat.destination
 import androidx.compose.ui.text.font.FontWeight
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
@@ -46,28 +49,38 @@ private fun Library(account: String, close: () -> Unit, launch: (MiniPackage) ->
     var error by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<MiniPackage?>(null) }
     var importing by remember { mutableStateOf(false) }
-    fun refresh(action: () -> Unit = {}) {
+    fun refresh(openId: String? = null, action: () -> Unit = {}) {
         if (busy) return
         busy = true
         error = null
         scope.launch {
-            try { packages = withContext(Dispatchers.IO) { action(); store.installed() } }
+            try {
+                packages = withContext(Dispatchers.IO) { action(); store.installed() }
+                packages.firstOrNull { it.id == openId }?.let(launch)
+            }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "读取小程序失败" }
             finally { busy = false }
         }
     }
     LaunchedEffect(store) { refresh() }
+    val market = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refresh(it.data?.getStringExtra("open"))
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) refresh {
+        if (uri != null) refresh(action = {
             require(uri.scheme == "content") { "请从系统文件选择器选择小程序包" }
             checkNotNull(context.contentResolver.openInputStream(uri)) { "无法读取文件" }.use { store.install(it) }
-        }
+        })
     }
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("小程序", style = MaterialTheme.typography.headlineSmall) }, navigationIcon = {
                 IconButton(onClick = close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+            }, actions = {
+                FilledTonalButton(enabled = !busy, onClick = { market.launch(context.destination<MiniStoreActivity>(account)) }) {
+                    Icon(Icons.Default.Storefront, null); Spacer(Modifier.width(6.dp)); Text("小程序商店")
+                }
             })
         },
         floatingActionButton = {

@@ -3,6 +3,7 @@ package com.yhchat.oldchat.cache
 import com.yhchat.oldchat.Rpc
 import com.yhchat.oldchat.RpcException
 import com.yhchat.oldchat.api.OldChatApi
+import com.yhchat.oldchat.api.Catalog
 import com.yhchat.oldchat.api.Session
 import com.yhchat.oldchat.api.rows
 import java.io.IOException
@@ -24,6 +25,42 @@ class AccountCacheTest {
     private fun page(field: String, key: String, ids: IntRange) = JSONObject().put(field,
         JSONArray(ids.map { JSONObject().put(key, it).put("body", "body-$it") }))
     private fun offline(): AccountCache = cache { _, _, _ -> error("unexpected network request") }
+
+    @Test fun catalogsPersistPerSearchSortPageAndAccount() {
+        var count = 0
+        val live = cache { _, _, _ -> JSONObject().put("number", ++count) }
+        val requests = listOf(Catalog.Apps to 0, Catalog.Apps to 1, Catalog.Apps to 2, Catalog.Emoji to 0)
+        for ((kind, tab) in requests) for (offset in listOf(0, 40)) {
+            val args = kind.request("榜单", tab, offset, emptyList())
+            live.call(kind.method, args, "test")
+            assertEquals(count, offline().call(kind.method, args, "test").getInt("number"))
+        }
+        assertEquals(8, count)
+        val other = cache(2) { _, _, _ -> JSONObject().put("number", 99) }
+        assertEquals(99, other.call("emoji.plaza", Catalog.Emoji.request("榜单", 0, 0, emptyList()), "other").getInt("number"))
+    }
+
+    @Test fun discoveryExcludesLastSixtyAndPatchesMembershipInAllCachedLists() {
+        val group = Catalog.Groups
+        val args = group.request("", 0, 0, (1L..70L).toList())
+        assertEquals(11L, args.getJSONArray("exclude_ids").getLong(0))
+        val search = group.request("测试群", 0, 0, listOf(4L))
+        assertFalse(search.has("exclude_ids"))
+        assertEquals(30, search.getInt("limit"))
+        var state = "pending"
+        val live = cache { method, _, _ -> if (method == group.method) page("items", "chat_id", 4..4) else JSONObject().put("status", state) }
+        val lists = listOf(args, search)
+        lists.forEach { live.call(group.method, it, "test") }
+        for (next in listOf("pending", "joined", "left")) {
+            state = next
+            live.call(if (next == "left") "chats.leave" else "chats.join", JSONObject().put("chat_id", 4), "test")
+            for (params in lists) {
+                val item = offline().call(group.method, params, "test").rows("items").single()
+                assertEquals(next == "joined", item.getBoolean("is_member"))
+                assertEquals(next == "pending", item.getBoolean("join_pending"))
+            }
+        }
+    }
 
     @Test fun filePagesSurviveTextMessagesAndOnlyHeadIsRefreshedOnNewFiles() {
         var calls = 0

@@ -31,7 +31,8 @@ internal class MiniPackages(context: Context, account: String) {
         root = File(context.filesDir, "oldchat/miniapps/$key")
     }
 
-    fun install(input: InputStream): MiniPackage = synchronized(lock) {
+    fun install(input: InputStream, expectedId: String? = null, expectedVersion: Int? = null,
+                expectedHash: String = ""): MiniPackage = synchronized(lock) {
         recover()
         val stage = File(root, ".stage")
         check(stage.mkdir()) { "无法创建小程序临时目录" }
@@ -39,10 +40,23 @@ internal class MiniPackages(context: Context, account: String) {
             val archive = File(stage, "package.cip")
             val buffer = ByteArray(8192)
             archive.outputStream().use { copyLimited(input, it, buffer, MAX_FILE) }
+            if (expectedHash.isNotBlank()) {
+                val hash = MessageDigest.getInstance("SHA-256")
+                archive.inputStream().use { stream ->
+                    while (true) {
+                        val n = stream.read(buffer)
+                        if (n < 0) break
+                        hash.update(buffer, 0, n)
+                    }
+                }
+                require(hash.digest().joinToString("") { "%02x".format(it) }.equals(expectedHash.trim(), true)) { "小程序包摘要不匹配" }
+            }
             val content = File(stage, "content")
             check(content.mkdir())
             ZipFile(archive).use { extract(it, content, buffer) }
             val pkg = manifest(content)
+            require(expectedId == null || pkg.id == expectedId) { "小程序 ID 与商店记录不一致" }
+            require(expectedVersion == null || pkg.version == expectedVersion) { "小程序版本已变化，请刷新商店" }
             val target = File(root, pkg.id)
             val previous = File(root, ".previous-${pkg.id}")
             if (target.exists()) {
