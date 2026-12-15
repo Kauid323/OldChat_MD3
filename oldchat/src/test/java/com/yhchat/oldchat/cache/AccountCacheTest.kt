@@ -25,6 +25,26 @@ class AccountCacheTest {
         JSONArray(ids.map { JSONObject().put(key, it).put("body", "body-$it") }))
     private fun offline(): AccountCache = cache { _, _, _ -> error("unexpected network request") }
 
+    @Test fun filePagesSurviveTextMessagesAndOnlyHeadIsRefreshedOnNewFiles() {
+        var calls = 0
+        val cached = cache { _, _, _ -> calls++; page("files", "seq", 3..4) }
+        fun load(before: Int) = cached.call("messages.listFiles", JSONObject().put("chat_id", 9).put("before_seq", before), "test")
+        fun push(type: Int) = cached.event(JSONObject("""{"type":"msg","chat_id":9,"message":{"type":$type,"seq":11}}"""))
+        load(0); load(9); push(1); load(0); load(9)
+        assertEquals(2, calls)
+        push(4); load(9); assertEquals(2, calls)
+        load(0); assertEquals(3, calls)
+    }
+
+    @Test fun fileCategoriesHandleCaseMultiPartNamesAndMimeFallback() {
+        val classify = com.yhchat.oldchat.FileCategory.Companion::classify
+        assertEquals("文档", classify("会议纪要.PDF", "").label)
+        assertEquals("压缩包", classify("备份.tar.gz", "").label)
+        assertEquals("安装包", classify("更新.APK", "application/zip").label)
+        assertEquals("音视频", classify("录音", "audio/mpeg").label)
+        assertEquals("图片", classify("封面", "image/png").label)
+    }
+
     @Test fun restoredDialogsMergeDeltasAndDoNotDropUnchangedPeers() {
         val initial = cache { _, p, _ ->
             assertEquals(0L, p.getLong("since_ms"))

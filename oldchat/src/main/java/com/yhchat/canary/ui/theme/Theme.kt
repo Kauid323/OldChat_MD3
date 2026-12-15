@@ -2,7 +2,8 @@ package com.yhchat.canary.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -62,6 +63,7 @@ private val LightColorScheme = lightColorScheme(
 
 val LocalGlobalScale = staticCompositionLocalOf { 1.0f }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun YhchatCanaryTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -119,7 +121,8 @@ fun YhchatCanaryTheme(
             effectiveDarkTheme -> DarkColorScheme
             else -> LightColorScheme
         }
-        MaterialTheme(
+        MaterialExpressiveTheme(
+            motionScheme = MotionScheme.expressive(),
             colorScheme = standardColorScheme,
             typography = Typography,
             content = content

@@ -39,6 +39,11 @@ internal class AttachmentDownload(private val context: Context) {
 
     fun available(resources: Resources, key: String) = synchronized(resources) { existing(resources, key) != null }
 
+    fun completed(resources: Resources, key: String): Boolean = synchronized(resources) {
+        val id = existing(resources, key) ?: return@synchronized false
+        status(id) is DownloadState.Completed
+    }
+
     suspend fun existing(url: String): Long? = withContext(Dispatchers.IO) {
         val resources = MediaCache.current()
         synchronized(resources) { existing(resources, resources.key(url)) }

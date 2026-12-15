@@ -158,7 +158,7 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
                         OutlinedTextField(
                             value = searchKeyword,
                             onValueChange = { searchKeyword = it },
-                            placeholder = { Text("搜索已加载的群成员...") },
+                            placeholder = { Text("搜索群成员或 ID") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
@@ -200,16 +200,20 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
             members.filter { it.name.contains(searchKeyword.trim(), ignoreCase = true) || it.id.toString().contains(searchKeyword.trim()) }
         }
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (error.isNotBlank()) item {
-                Text(error, color = MaterialTheme.colorScheme.error)
-                TextButton({ execute { refresh() } }) { Text("重试") }
-            }
-            if (!busy && filtered.isEmpty() && error.isBlank()) item { Text(if (isSearching) "未找到成员" else "暂无成员") }
+            if (!busy && !more && filtered.isEmpty() && error.isBlank()) item { Text(if (isSearching) "未找到成员" else "暂无成员") }
             items(filtered, key = { it.id }) { member ->
                 MemberItem(member, role > member.role && !busy, { onUser(member.id) }, { selected = member })
             }
-            if (more) item { TextButton(enabled = !busy, onClick = { execute { loadMembers(version) } }) { Text("更多成员") } }
+            item(key = "member-page") {
+                when {
+                    error.isNotBlank() -> Column {
+                        Text(error, color = MaterialTheme.colorScheme.error)
+                        TextButton({ execute { if (more) loadMembers(version) else refresh() } }) { Text("重试") }
+                    }
+                    busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    more -> LaunchedEffect(version) { execute { loadMembers(version) } }
+                }
+            }
         }
     }
     selected?.let { member ->

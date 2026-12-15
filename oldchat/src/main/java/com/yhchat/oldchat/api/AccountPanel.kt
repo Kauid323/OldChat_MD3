@@ -9,13 +9,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import coil.compose.AsyncImage
+import com.yhchat.canary.messaging.ChatProvider
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun OldAccountPanel(access: OldAccess, onChanged: () -> Unit) {
+internal fun OldAccountPanel(access: OldAccess, provider: ChatProvider, account: String,
+    profile: () -> Unit, shortcuts: @Composable () -> Unit) {
+    var avatar by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var data by remember(access) { mutableStateOf(JSONObject()) }
     var busy by remember { mutableStateOf(false) }
@@ -26,6 +38,8 @@ fun OldAccountPanel(access: OldAccess, onChanged: () -> Unit) {
     var remaining by remember { mutableIntStateOf(-1) }
     suspend fun refresh() {
         data = access.call("users.me")
+        val ref = data.optJSONObject("user")?.avatarRef().orEmpty().ifBlank { data.avatarRef() }
+        avatar = access.run { api, session -> api.avatars(session, listOf(ref))[ref].orEmpty() }
         remaining = data.optInt("scratch_remaining", -1)
         if (remaining < 0) {
             val info = access.call("me.scratch.status")
@@ -40,7 +54,6 @@ fun OldAccountPanel(access: OldAccess, onChanged: () -> Unit) {
             try {
                 status = action()
                 if (change) {
-                    onChanged()
                     refresh()
                 }
             } catch (e: CancellationException) { throw e }
@@ -59,31 +72,70 @@ fun OldAccountPanel(access: OldAccess, onChanged: () -> Unit) {
     val user = data.optJSONObject("user") ?: data
     fun field(key: String) = data.text(key).ifBlank { user.text(key) }.ifBlank { "—" }
     val checked = data.optBoolean("checked_in_today", user.optBoolean("checked_in_today"))
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("旧币 ${field("coins")}    信誉分 ${field("reputation_score")}", style = MaterialTheme.typography.titleMedium)
-        Text("连续签到 ${field("checkin_streak")} 天")
-        Row {
-            Button(enabled = !busy && !checked, onClick = { perform { access.call("me.checkin"); "签到成功" } }) {
-                Text(if (checked) "今日已签到" else "签到")
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { photo ->
+        if (photo != null) perform { provider.editProfile(account, null, null, photo); "头像已更新" }
+    }
+    Surface(onClick = profile, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (avatar.isBlank()) Icon(Icons.Default.AccountCircle, null, Modifier.size(68.dp))
+                else AsyncImage(avatar, "头像", Modifier.size(68.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                Column(Modifier.weight(1f)) {
+                    Text(user.name().ifBlank { "个人资料" }, style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("旧聊号 ${user.text("uid_code").ifBlank { user.text("ncuid") }.ifBlank { account.substringAfter(':') }}")
+                    Text("查看个人资料与朋友圈", style = MaterialTheme.typography.bodySmall)
+                }
+                Icon(Icons.Default.ChevronRight, null)
             }
-            TextButton(enabled = !busy && remaining != 0, onClick = { scratch = true }) {
-                Text(if (remaining == 0) "今日已刮完" else "每日刮刮乐")
+            Row(Modifier.fillMaxWidth()) {
+                listOf("旧币" to field("coins"), "信誉分" to field("reputation_score"), "连续签到" to "${field("checkin_streak")} 天").forEach { (label, value) ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(value, style = MaterialTheme.typography.titleLarge)
+                        Text(label, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
-        Text("用户名：${field("username")}")
-        TitleLabel(user.text("title").ifBlank { "未佩戴称号" }, user.text("title_color"))
-        Row {
-            TextButton(enabled = !busy, onClick = { picker.launch("image/*") }) { Text("设置封面") }
-            TextButton(enabled = !busy, onClick = { uid = "" }) { Text("修改 UID") }
-            TextButton(enabled = !busy, onClick = { perform(false) {
-                titles = access.call("titles.catalog").rows("owned"); ""
-            } }) { Text("我的称号") }
-        }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (status.isNotBlank()) {
-            Text(status)
-            TextButton(enabled = !busy, onClick = { perform(false) { com.yhchat.oldchat.cache.Reads.force { refresh() }; "" } }) { Text("刷新账户") }
-        }
+    }
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 28.dp))
+    if (status.isNotBlank()) Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(status, Modifier.weight(1f))
+        TextButton(enabled = !busy, onClick = { perform(false) { com.yhchat.oldchat.cache.Reads.force { refresh() }; "" } }) { Text("刷新账户") }
+    }
+    shortcuts()
+    SettingsGroup("个人资料", listOf(
+        { SettingsItemCell(Icons.Default.Edit, "昵称与签名", user.text("bio").ifBlank { "编辑个人资料" }, { if (!busy) editing = true }) },
+        { SettingsItemCell(Icons.Default.AccountCircle, "更换头像", "从相册选择个人头像", { if (!busy) avatarPicker.launch("image/*") }) },
+        { SettingsItemCell(Icons.Default.Photo, "朋友圈封面", "从相册选择个人主页封面", { if (!busy) picker.launch("image/*") }) },
+        { SettingsItemCell(Icons.Default.Badge, "修改旧聊号", "当前 UID ${field("uid_code")} · 每 30 天可修改一次", { if (!busy) uid = "" }) },
+        { SettingsItemCell(Icons.Default.MilitaryTech, "我的称号", user.text("title").ifBlank { "查看和佩戴已获得的称号" }, {
+            perform(false) { titles = access.call("titles.catalog").rows("owned"); "" }
+        }) }
+    ))
+    SettingsGroup("每日奖励", listOf(
+        { SettingsItemCell(Icons.Default.EventAvailable, if (checked) "今日已签到" else "每日签到", "连续签到 ${field("checkin_streak")} 天", {
+            if (!checked) perform { access.call("me.checkin"); "签到成功" }
+        }) },
+        { SettingsItemCell(Icons.Default.Redeem, "每日刮刮乐", when {
+            remaining == 0 -> "今日次数已用完"
+            remaining > 0 -> "今日还可刮 $remaining 次"
+            else -> "刮开领取旧币奖励"
+        }, { if (!busy && remaining != 0) scratch = true }) }
+    ))
+    if (editing) {
+        var name by remember { mutableStateOf(user.name()) }
+        var bio by remember { mutableStateOf(user.text("bio").ifBlank { user.text("signature") }) }
+        AlertDialog({ editing = false }, title = { Text("编辑个人资料") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("昵称") })
+                OutlinedTextField(bio, { bio = it }, maxLines = 5, label = { Text("个性签名") })
+            }
+        }, confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
+            editing = false
+            perform { provider.editProfile(account, name.trim(), bio.trim(), null); "资料已保存" }
+        }) { Text("保存") } }, dismissButton = { TextButton({ editing = false }) { Text("取消") } })
     }
     uid?.let { value ->
         val valid = value.matches(Regex("[A-Za-z0-9]{3,20}")) && value.any { it.isDigit() } && value != field("uid_code")

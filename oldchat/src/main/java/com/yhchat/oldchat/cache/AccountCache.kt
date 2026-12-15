@@ -129,7 +129,14 @@ internal class AccountCache(
                 val before = p.optLong(if (messages) "anchor_seq" else "before_id")
                 val limit = p.getInt("limit")
                 val saved = timeline.page(before, limit)
-                if (before > 0 && saved != null) return saved
+                if (before > 0 && saved != null) {
+                    if (messages || Reads.local || saved.optBoolean("_end") || timeline.rows(saved).size >= limit) return saved
+                    val boundary = timeline.rows(saved).lastOrNull()?.optLong("id") ?: before
+                    if (boundary < before) return read("${timeline.folder}/$boundary", 0, saved) {
+                        timeline.put(boundary, remote(JSONObject(p.toString()).put("before_id", boundary)), limit)
+                        timeline.page(before, limit) ?: saved
+                    }
+                }
                 val key = timeline.folder
                 read(key + if (before > 0) "/$before" else "", if (messages) 12_000 else 90_000, saved) {
                     var anchor = if (messages && before == 0L) timeline.max(saved) else 0L
@@ -151,7 +158,12 @@ internal class AccountCache(
                     timeline.page(before, limit) ?: JSONObject()
                 }
             }
-            "messages.search", "messages.listFiles" -> snapshot("queries/$chat/${digest(method + p)}", 300_000)
+            "messages.search" -> snapshot("queries/$chat/${digest(method + p)}", 300_000)
+            "messages.listFiles" -> {
+                val before = p.optLong("before_seq")
+                val key = "files/$chat/$before-${digest(method + p)}"
+                snapshot(key, if (before == 0L) 300_000L else 86_400_000L)
+            }
             "friends.list" -> snapshot("friends", 600_000)
             "users.profile" -> snapshot("profile/${p.getLong("user_id")}", 600_000)
             "users.me" -> snapshot("me", 180_000)
@@ -183,11 +195,15 @@ internal class AccountCache(
     }
 
     private fun clearFolder(folder: String) { store.keys(folder).forEach { store.remove("$folder/$it") } }
+    private fun newFile(chat: Long) {
+        for (key in store.keys("files/$chat")) if (key.startsWith("0-")) dirty("files/$chat/$key")
+    }
     private fun revoke(chat: Long) {
         store.remove("members/$chat")
         store.remove("info/$chat")
         clearFolder("history/$chat")
         clearFolder("queries/$chat")
+        clearFolder("files/$chat")
         store.remove("read/$chat")
     }
     private fun scopes() = store.keys("timestamps/posts").toSet() + setOf("all", "friends", "user-${store.owner}")
@@ -219,6 +235,7 @@ internal class AccountCache(
             method.startsWith("moments.") -> changeMoment(method, p, result)
             method == "messages.send" -> {
                 dirty("dialogs"); dirty("history/$chat"); clearFolder("queries/$chat")
+                if (p.optInt("type") == 4) newFile(chat)
             }
             method == "messages.delete" -> edit(chat, p, true)
             method == "dialogs.setSettings" -> dialog(chat) { it.put("folded", p.optBoolean("folded")).put("muted", p.optBoolean("muted")) }
@@ -251,6 +268,14 @@ internal class AccountCache(
             true
         }
         clearFolder("queries/$chat")
+        if (deleted) for (key in store.keys("files/$chat")) {
+            val page = store.read("files/$chat/$key") ?: continue
+            val files = page.rows("files")
+            if (files.any { it.optLong("seq") == seq }) {
+                store.save("files/$chat/$key", page.put("files", JSONArray(files.filterNot { it.optLong("seq") == seq })))
+                dirty("files/$chat/$key")
+            }
+        }
         dialog(chat) { if (it.optLong("top_seq") == seq) it.put("last_preview", if (deleted) "[消息已撤回]" else p.optString("body")) }
     }
 
@@ -289,6 +314,7 @@ internal class AccountCache(
             messages.put(0, JSONObject().put("messages", JSONArray().put(row)), 30, true)
             mark(messages.folder)
         } else if (seq > high || seq == 0L) dirty(messages.folder)
+        if (item?.optInt("type") == 4) newFile(chat)
         clearFolder("queries/$chat")
     }
 }

@@ -45,14 +45,7 @@ fun OldChatRoot(provider: ChatProvider) {
     val user by provider.account.collectAsStateWithLifecycle()
     var restored by remember { mutableStateOf(false) }
     LaunchedEffect(provider) { provider.restore(); restored = true }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val colors = when {
-        android.os.Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> expressiveLightColorScheme()
-    }
-    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive()) {
+    com.yhchat.canary.ui.theme.YhchatCanaryTheme {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 val account = user
@@ -98,10 +91,7 @@ private fun Login(provider: ChatProvider) {
 }
 
 private sealed interface Route : java.io.Serializable {
-    data class Profile(val id: Long) : Route
     data object Create : Route
-    data object Publish : Route
-    data object Court : Route
 }
 
 @Composable
@@ -112,14 +102,11 @@ private fun Home(provider: ChatProvider, account: String) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val route = stack.lastOrNull()
     val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
-    val profile: (Long) -> Unit = { if (it > 0) stack.add(Route.Profile(it)) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val profile: (Long) -> Unit = { if (it > 0) context.startActivity(context.destination<UserDetailActivity>(account).putExtra("peer", it)) }
     val open: (String, Int, String, String?) -> Unit = { id, type, name, avatar ->
         ChatActivity.start(context, account, id, type, name, avatar)
     }
-    val access = remember(account) { provider.access(account) }
-    val court = remember(access) { CourtStore(access) }
-    val publish: () -> Unit = { if (stack.lastOrNull() != Route.Publish) stack.add(Route.Publish) }
     var miniApp by remember(account) { mutableStateOf<com.yhchat.oldchat.miniapp.MiniPackage?>(null) }
     BackHandler(route == null && tab != 0) { tab = 0 }
     BackHandler(route != null, back)
@@ -128,10 +115,6 @@ private fun Home(provider: ChatProvider, account: String) {
             Route.Create -> OldCreateGroupScreen(account, onBack = { if (stack.lastOrNull() == Route.Create) back() },
                 onOpenChat = { id, name -> back(); open(id, 2, name, null) },
                 model = androidx.lifecycle.viewmodel.compose.viewModel(key = "create:$account:${remember { java.util.UUID.randomUUID() }}"))
-            Route.Court -> Box(Modifier.safeDrawingPadding()) { CourtScreen(court, back) }
-            Route.Publish -> com.yhchat.oldchat.social.PublishMomentScreen(account, back)
-            is Route.Profile -> OldSocialScreen(account, route.id, back,
-                { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) }, profile, { urls, index, close -> ImageViewer(urls, index, close) }, publish)
             null -> Box(Modifier.fillMaxSize()) {
                 val navigationState = rememberScrollAwareNavigationState()
                 val scrollConnection = remember(navigationState) { navigationState.nestedScrollConnection() }
@@ -154,9 +137,9 @@ private fun Home(provider: ChatProvider, account: String) {
                     when (tab) {
                         0, 1 -> key(tab) { Directory(provider, account, tab == 1, open, profile, { stack.add(Route.Create) }) }
                         2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
-                            profile, { urls, index, close -> ImageViewer(urls, index, close) }, publish)
+                            profile, { urls, index, close -> ImageViewer(urls, index, close) })
                         3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, miniApp, { miniApp = it }) { tab = 0 }
-                        else -> Account(provider, account, profile) { stack.add(Route.Court) }
+                        else -> Account(provider, account, profile) { context.startActivity(context.destination<CourtActivity>(account)) }
                     }
                 }
                 if (miniApp == null) AnimatedBottomNavigationBar(
@@ -262,23 +245,22 @@ private fun Account(provider: ChatProvider, account: String, profile: (Long) -> 
     val scope = rememberCoroutineScope()
     val access = remember(account) { provider.access(account) }
     var confirm by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        TopAppBar(title = { Text("我的") })
-        TextButton({ profile(account.substringAfter(':').toLong()) }) { Text("个人资料与朋友圈") }
-        Surface(onClick = openCourt, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.secondaryContainer) {
-            Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Icon(Icons.Default.Gavel, null, Modifier.size(28.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("公共法庭", style = MaterialTheme.typography.titleMedium)
-                    Text("案件进度与审判员列表", style = MaterialTheme.typography.bodyMedium)
-                }
-                Icon(Icons.Default.ChevronRight, null)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val settings = { context.startActivity(context.destination<SettingsActivity>(account)) }
+    Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        topBar = { LargeTopAppBar(title = { Text("我的") }, scrollBehavior = scroll,
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            actions = { IconButton(settings) { Icon(Icons.Default.Settings, "设置") } }) }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+            OldAccountPanel(access, provider, account, { profile(account.substringAfter(':').toLong()) }) {
+                SettingsGroup(items = listOf(
+                    { SettingsItemCell(Icons.Default.Settings, "设置", "外观、聊天与交互、布局和通知", settings) },
+                    { SettingsItemCell(Icons.Default.Gavel, "公共法庭", "查看案件进度和审判员列表", openCourt) }
+                ))
             }
+            SettingsGroup(items = listOf({ SettingsItemCell(Icons.Default.Logout, "退出登录", "保留本机该账号的缓存", { confirm = true }, true) }))
         }
-        OldAccountPanel(access) { }
-        OutlinedButton({ confirm = true }, Modifier.padding(16.dp)) { Text("退出登录") }
     }
     if (confirm) AlertDialog({ confirm = false }, title = { Text("退出旧聊登录？") },
         confirmButton = { TextButton({ scope.launch { provider.logout() } }) { Text("退出") } },

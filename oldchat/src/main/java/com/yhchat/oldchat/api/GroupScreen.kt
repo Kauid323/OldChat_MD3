@@ -13,7 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import com.yhchat.canary.ui.chat.media.AttachmentDownload
+import com.yhchat.oldchat.GroupFilesActivity
+import com.yhchat.oldchat.destination
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
@@ -111,7 +112,6 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
     var avatar by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<GroupOperation?>(null) }
     var editing by remember { mutableStateOf<String?>(null) }
-    var files by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     fun params() = JSONObject().put("chat_id", chat)
@@ -146,12 +146,6 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
         execute { refresh() }
     }
     LaunchedEffect(chat) { execute { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; refresh() } }
-    if (files) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { files = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize()) { GroupFiles(access, chat) { files = false } }
-        }
-        return
-    }
     val group = info.optJSONObject("chat")
     val ext = group?.optJSONObject("ext") ?: JSONObject()
     val role = info.optInt("my_role", info.optJSONObject("my_member")?.optInt("role") ?: 0)
@@ -210,7 +204,9 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
                 }) },
                 { SettingsItemCell(Icons.Default.Edit, "我的群昵称", nick.ifBlank { "未设置" }, { if (!busy) editing = "group_nick" }) },
                 { SettingsItemCell(Icons.Default.Search, "搜索聊天记录", "查找群内消息", onHistory) },
-                { SettingsItemCell(Icons.Default.Folder, "群文件", "查看群文件和共享内容", { files = true }) }
+                { SettingsItemCell(Icons.Default.Folder, "群文件", "按文件名、类型或下载状态查找", {
+                    context.startActivity(context.destination<GroupFilesActivity>(owner).putExtra("chat", chat))
+                }) }
             ))
         }
         dialog?.let { current -> item {
@@ -284,61 +280,6 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
                     if (op.method in setOf("chats.dissolve", "chats.leave")) onLeave() else refresh()
                 }
             }) { Text("确认") } }, dismissButton = { TextButton({ confirm = null }) { Text("取消") } })
-    }
-}
-@Composable
-private fun GroupFiles(access: OldAccess, chat: Long, close: () -> Unit) {
-    val context = LocalContext.current.applicationContext
-    val download = remember(context) { AttachmentDownload(context) }
-    val scope = rememberCoroutineScope()
-    var input by remember { mutableStateOf("") }
-    var keyword by remember { mutableStateOf("") }
-    var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
-    var busy by remember { mutableStateOf(false) }
-    var more by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    fun load(before: Long) {
-        busy = true
-        error = ""
-        scope.launch {
-            try {
-                val page = access.call("messages.listFiles", JSONObject().put("chat_id", chat).put("keyword", keyword)
-                    .put("before_seq", before).put("limit", 30).put("include_expired", false))
-                val files = page.rows("files").filter { it.optLong("seq") > 0 && (before == 0L || it.optLong("seq") < before) }
-                rows = (if (before == 0L) files else rows + files).distinctBy { it.optLong("seq") }.sortedByDescending { it.optLong("seq") }
-                more = files.isNotEmpty() && page.optBoolean("has_more", files.size >= 30)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.message ?: "文件加载失败" }
-            finally { busy = false }
-        }
-    }
-    LaunchedEffect(chat) { load(0) }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row {
-            TextButton(close) { Text("返回") }
-            OutlinedTextField(input, { input = it }, Modifier.weight(1f), singleLine = true, label = { Text("群文件") })
-            TextButton(enabled = !busy, onClick = { keyword = input.trim(); rows = emptyList(); load(0) }) { Text("搜索") }
-        }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-        if (rows.isEmpty() && !busy && error.isBlank()) Text("暂无文件")
-        LazyColumn {
-            items(rows, key = { it.optLong("seq") }) { row ->
-                ListItem(headlineContent = { Text(row.text("name").ifBlank { "文件" }) }, supportingContent = { Text("${row.optLong("size")} 字节") },
-                    modifier = Modifier.clickable(enabled = !busy) {
-                        scope.launch {
-                            try {
-                                val ref = "ocmedia://$chat/${row.getLong("media_id")}/orig"
-                                val link = access.run { api, session -> api.avatars(session, listOf(ref))[ref] }
-                                check(!link.isNullOrBlank()) { "文件不可用或已过期" }
-                                download.openOrDownload(link, row.text("name"))
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { error = "无法打开该文件，请检查文件是否过期" }
-                        }
-                    })
-            }
-            if (more && rows.isNotEmpty()) item { TextButton(enabled = !busy, onClick = { load(rows.last().getLong("seq")) }) { Text("加载更多") } }
-        }
     }
 }
 private data class GroupDetail(val groupId: String, val name: String, val avatarUrl: String, val memberCount: Int)

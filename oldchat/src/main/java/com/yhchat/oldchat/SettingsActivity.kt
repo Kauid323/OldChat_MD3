@@ -1,0 +1,392 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package com.yhchat.oldchat
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.yhchat.canary.ui.components.rememberBooleanPreference
+import com.yhchat.canary.ui.components.rememberSharedPreferences
+import com.yhchat.canary.ui.components.rememberStringPreference
+import com.yhchat.oldchat.api.*
+import dagger.hilt.android.AndroidEntryPoint
+
+@AndroidEntryPoint
+class SettingsActivity : AccountActivity() {
+    @Composable override fun Content(owner: String) {
+        val category = intent.getStringExtra("category")
+        SettingsHomeScreen(category, { finish() }) { startActivity(destination<SettingsActivity>(owner).putExtra("category", it)) }
+    }
+}
+
+private data class Section(val title: String, val summary: String, val icon: ImageVector)
+private val categories = listOf(
+    Section("外观", "主题、动态取色、字体与组件大小", Icons.Default.Palette),
+    Section("聊天与交互", "动画、消息长按菜单与滑动引用", Icons.Default.Forum),
+    Section("界面布局", "导航栏、聊天顶栏、输入栏和群成员标识", Icons.Default.Tune),
+    Section("网络与通知", "省流量模式、系统通知权限", Icons.Default.Notifications),
+    Section("关于", "应用版本与系统应用信息", Icons.Default.Info)
+)
+
+@Composable
+private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open: (String) -> Unit) {
+    val context = LocalContext.current
+    var search by rememberSaveable { mutableStateOf<String?>(null) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    androidx.activity.compose.BackHandler(search != null) { search = null }
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        topBar = {
+            LargeTopAppBar(
+                title = { Text(category ?: "设置", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = { if (search != null) search = null else onBackClick() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (category == null) IconButton(onClick = { search = if (search == null) "" else null }) {
+                        Icon(if (search == null) Icons.Default.Search else Icons.Default.Close, "搜索设置")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                ),
+                scrollBehavior = scrollBehavior
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection).padding(innerPadding),
+            contentPadding = PaddingValues(vertical = 16.dp)) {
+            if (search != null) item {
+                OutlinedTextField(search.orEmpty(), { search = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                    singleLine = true, label = { Text("搜索设置分类或功能") }, shape = MaterialTheme.shapes.extraLarge)
+            }
+            if (category == null) item {
+                val matches = categories.filter { (it.title + it.summary).contains(search.orEmpty().trim(), true) }
+                if (matches.isEmpty()) Text("没有匹配的设置", Modifier.padding(24.dp))
+                SettingsGroup(items = matches.map<Section, @Composable () -> Unit> { entry ->
+                    { SettingsItemCell(entry.icon, entry.title, entry.summary, { open(entry.title) }) }
+                })
+            }
+            if (category == "外观") {
+                item { SettingsGroup("主题", listOf({ ThemeMode() }, {
+                    Preference("display_settings", "enable_monet_colors", Icons.Default.Palette, "莫奈取色", "使用系统壁纸的动态配色，需要 Android 12 或更高版本", enabled = Build.VERSION.SDK_INT >= 31)
+                })) }
+                item { SettingsGroup("显示大小", listOf({ FontSizeSettingItem(context) }, { GlobalScaleSettingItem(context) })) }
+            }
+            if (category == "聊天与交互") item {
+                SettingsGroup(items = listOf(
+                    { Preference("chat_settings", "enable_chat_animations", Icons.Default.Animation, "聊天界面动画", "进入与退出聊天时播放过渡动画") },
+                    { Preference("chat_settings", "enable_chat_context_menu", Icons.Default.Menu, "聊天消息下拉菜单", "长按消息时显示操作菜单") },
+                    { Preference("chat_settings", "show_all_message_menu_items", Icons.Default.UnfoldMore, "展开所有菜单项", "直接显示更多消息操作", false) },
+                    { Preference("chat_settings", "enable_swipe_to_quote", Icons.Default.Reply, "滑动引用", "在消息气泡上滑动即可引用") },
+                    { Preference("chat_settings", "auto_collapse_long_messages", Icons.Default.UnfoldLess, "长文自动折叠", "收起较长的消息，点按后展开") }
+                ))
+            }
+            if (category == "界面布局") {
+                item { SettingsGroup("导航与顶栏", listOf(
+                    { Preference("display_settings", "navigation_auto_hide", Icons.Default.Swipe, "自动隐藏导航栏", "下滑浏览列表时收起底部导航") },
+                    { Preference("layout_settings", "chat_show_refresh_button", Icons.Default.Refresh, "显示刷新按钮", "在聊天顶栏显示刷新入口") },
+                    { Preference("layout_settings", "chat_top_gradient_enabled", Icons.Default.Gradient, "顶栏渐变", "为聊天顶栏添加渐变背景") },
+                    { Preference("layout_settings", "chat_top_blur_enabled", Icons.Default.BlurOn, "顶栏模糊", "模糊聊天顶栏下方的背景", false) }
+                )) }
+                item { SettingsGroup("输入栏", listOf(
+                    { Preference("layout_settings", "input_show_add_button", Icons.Default.AddCircle, "显示加号", "打开图片和附件面板") },
+                    { Preference("layout_settings", "input_show_mic_button", Icons.Default.Mic, "显示麦克风", "录制并发送语音消息") }
+                )) }
+                item { SettingsGroup("群成员标识", listOf(
+                    { Preference("layout_settings", "chat_show_owner_badge", Icons.Default.Star, "群主标识", "在群主名称旁显示身份") },
+                    { Preference("layout_settings", "chat_show_admin_badge", Icons.Default.Security, "管理员标识", "在管理员名称旁显示身份") },
+                    { Preference("layout_settings", "chat_show_member_tags", Icons.Default.Badge, "成员标签", "在群消息中显示成员标签") }
+                )) }
+            }
+            if (category == "网络与通知") item {
+                SettingsGroup(items = listOf(
+                    { Preference("display_settings", "data_saver", Icons.Default.Speed, "省流量模式", "减少会话和联系人列表中的图片加载", false) },
+                    { SettingsItemCell(Icons.Default.Notifications, "通知权限设置", "在系统设置中管理旧聊通知", {
+                        if (Build.VERSION.SDK_INT >= 26) context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) else appInfo(context)
+                    }) }
+                ))
+            }
+            if (category == "关于") item {
+                val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+                SettingsGroup(items = listOf({ SettingsItemCell(Icons.Default.Info, "OldChat MD3  $version", "系统应用信息与存储用量", { appInfo(context) }) }))
+            }
+        }
+    }
+}
+
+private fun appInfo(context: Context) = context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+    android.net.Uri.fromParts("package", context.packageName, null)))
+
+@Composable
+private fun Preference(file: String, key: String, icon: ImageVector, title: String, subtitle: String,
+    default: Boolean = true, enabled: Boolean = true) {
+    val prefs = rememberSharedPreferences(file)
+    val value by rememberBooleanPreference(file, key, default)
+    SettingsSwitchItem(icon, title, subtitle, value, { prefs.edit().putBoolean(key, it).apply() }, enabled = enabled)
+}
+
+@Composable
+private fun ThemeMode() {
+    val prefs = rememberSharedPreferences("display_settings")
+    val mode by rememberStringPreference("display_settings", "theme_mode", "system")
+    val choices = mapOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色")
+    var show by remember { mutableStateOf(false) }
+    SettingsItemCell(Icons.Default.DarkMode, "主题模式", choices[mode].orEmpty(), { show = true })
+    if (show) AlertDialog({ show = false }, title = { Text("主题模式") }, text = {
+        Column { choices.forEach { (key, label) ->
+            Row(Modifier.fillMaxWidth().clickable { prefs.edit().putString("theme_mode", key).apply(); show = false }
+                .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(key == mode, onClick = null); Spacer(Modifier.width(12.dp)); Text(label)
+            }
+        } }
+    }, confirmButton = { TextButton({ show = false }) { Text("取消") } })
+}
+
+// Yhchat_MD3 SettingsScreen — shared home, switch and scale controls.
+@Composable
+fun SettingsSwitchItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    isError: Boolean = false,
+    enabled: Boolean = true
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            modifier = Modifier.size(24.dp),
+            tint = if (isError) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+        )
+
+        Spacer(modifier = Modifier.width(16.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled
+        )
+    }
+}
+
+@Composable
+private fun FontSizeSettingItem(
+    context: Context,
+    modifier: Modifier = Modifier
+) {
+    val prefs = remember {
+        context.getSharedPreferences("display_settings", Context.MODE_PRIVATE)
+    }
+
+    var fontScale by remember {
+        mutableStateOf(prefs.getFloat("font_scale", 100f))
+    }
+
+    SettingsCustomItem(title = "字体大小") {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FormatSize,
+                    contentDescription = "字体大小",
+                    modifier = Modifier.size(24.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "字体大小",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "${fontScale.toInt()}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 滑动条
+            Slider(
+                value = fontScale,
+                onValueChange = { newValue ->
+                    fontScale = newValue
+                },
+                onValueChangeFinished = {
+                    // 保存设置
+                    prefs.edit()
+                        .putFloat("font_scale", fontScale)
+                        .apply()
+                },
+                valueRange = 70f..150f,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // 质量说明
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "小 (70%)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "大 (150%)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 全局组件大小无极调节
+ */
+@Composable
+private fun GlobalScaleSettingItem(
+    context: Context,
+    modifier: Modifier = Modifier
+) {
+    val prefs = remember {
+        context.getSharedPreferences("display_settings", Context.MODE_PRIVATE)
+    }
+
+    var scale by remember {
+        mutableStateOf(prefs.getFloat("global_scale", 1.0f))
+    }
+
+    SettingsCustomItem(title = "组件大小") {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Tune,
+                    contentDescription = "组件大小",
+                    modifier = Modifier.size(24.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "组件大小",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = String.format("%.0f%%", scale * 100f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "50%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Slider(
+                    value = scale,
+                    onValueChange = { newValue ->
+                        val clamped = newValue.coerceIn(0.5f, 1.5f)
+                        scale = clamped
+                        prefs.edit().putFloat("global_scale", clamped).apply()
+                    },
+                    valueRange = 0.5f..1.5f,
+                    steps = 0,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Text(
+                    text = "150%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

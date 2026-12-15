@@ -25,6 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.yhchat.oldchat.destination
+import com.yhchat.oldchat.PublishMomentActivity
+import com.yhchat.oldchat.RecommendFriendActivity
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -105,9 +112,13 @@ private fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long)
 @Composable
 fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
     openChat: (String, String?, String?) -> Unit, openProfile: (Long) -> Unit,
-    imageViewer: @Composable (List<String>, Int, () -> Unit) -> Unit,
-    onPublish: () -> Unit) {
+    imageViewer: @Composable (List<String>, Int, () -> Unit) -> Unit) {
     val model: SocialViewModel = viewModel(key = "social:$account:$target")
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val publisher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == android.app.Activity.RESULT_OK) model.open(account, target)
+    }
+    var expanded by remember { mutableStateOf(false) }
     val state by model.state.collectAsStateWithLifecycle()
     val active by model.account.collectAsStateWithLifecycle()
     val self = account.substringAfter(':').toLongOrNull() ?: return
@@ -136,10 +147,20 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
                 if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             }, actions = {
                 IconButton(onClick = { model.refresh(force = true) }, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
+                if (profile != null) Box {
+                    IconButton({ expanded = true }) { Icon(Icons.Default.MoreVert, "更多操作") }
+                    DropdownMenu(expanded, { expanded = false }) {
+                        DropdownMenuItem(text = { Text("推荐给好友") }, leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = {
+                            expanded = false
+                            context.startActivity(context.destination<RecommendFriendActivity>(account)
+                                .putExtra("peer", profile.id).putExtra("name", profile.name).putExtra("code", profile.code))
+                        })
+                    }
+                }
             })
         },
         floatingActionButton = {
-            if (mine || target == null) ExtendedFloatingActionButton(onClick = onPublish,
+            if (mine || target == null) ExtendedFloatingActionButton(onClick = { publisher.launch(context.destination<PublishMomentActivity>(account)) },
                 icon = { Icon(Icons.Default.Edit, null) }, text = { Text("发朋友圈") })
         }
     ) { insets ->

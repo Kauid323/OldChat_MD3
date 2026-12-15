@@ -67,7 +67,7 @@ class PublishViewModel @Inject constructor(private val provider: ChatProvider) :
 }
 
 @Composable
-fun PublishMomentScreen(account: String, onBack: () -> Unit) {
+fun PublishMomentScreen(account: String, onBack: () -> Unit, onPublished: () -> Unit) {
     val state: PublishViewModel = viewModel(key = "publish:$account")
     var body by rememberSaveable(account) { mutableStateOf("") }
     var photos by rememberSaveable(account) { mutableStateOf(arrayListOf<Uri>()) }
@@ -176,7 +176,7 @@ fun PublishMomentScreen(account: String, onBack: () -> Unit) {
         if (state.sent) {
             Toast.makeText(context, "朋友圈已发布", Toast.LENGTH_SHORT).show()
             state.reset()
-            onBack()
+            onPublished()
         }
     }
 }

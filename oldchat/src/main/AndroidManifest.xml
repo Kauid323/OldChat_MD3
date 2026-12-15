@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application>
+        <activity android:name="com.yhchat.oldchat.UserDetailActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.PublishMomentActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.CourtActivity" android:exported="false" />
+        <activity android:name="com.yhchat.oldchat.RecommendFriendActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.GroupFilesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.SettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.canary.ui.group.GroupMembersActivity"
             android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.canary.ui.chat.ChatActivity"

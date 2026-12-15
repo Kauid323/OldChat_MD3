@@ -7,6 +7,7 @@ plugins {
 
 android {
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     namespace = "com.yhchat.oldchat"
     compileSdk = 37
     compileSdkMinor = 1
@@ -44,5 +45,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.bouncycastle:bcprov-jdk15to18:1.83")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("org.json:json:20240303")
 }
