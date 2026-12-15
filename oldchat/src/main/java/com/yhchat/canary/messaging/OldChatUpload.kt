@@ -11,6 +11,41 @@ import com.yhchat.oldchat.api.MediaKind
 import com.yhchat.oldchat.api.Upload
 import java.io.File
 
+/** Operates only on the private snapshot, never on the picked photo itself. */
+internal fun prepareMomentPhoto(file: File, image: Upload): Upload {
+    val bytes = file.length()
+    val keep = image.mime == "image/gif" || bytes <= 512000 ||
+        (image.mime in setOf("image/png", "image/webp") && bytes <= 2097152)
+    if (!keep) {
+        val longest = maxOf(image.width, image.height)
+        val options = BitmapFactory.Options().apply {
+            while (longest / inSampleSize.coerceAtLeast(1) >= 3200) inSampleSize = inSampleSize.coerceAtLeast(1) * 2
+        }
+        val bitmap = BitmapFactory.decodeFile(file.path, options) ?: error("无法解码图片")
+        try {
+            val scale = minOf(1.0, 1600.0 / maxOf(bitmap.width, bitmap.height))
+            val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            try {
+                val exif = runCatching { android.media.ExifInterface(file.path).getAttributeInt("Orientation", 1) }.getOrDefault(1)
+                val output = java.io.ByteArrayOutputStream()
+                if (scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, output) && output.size() < bytes) {
+                    file.writeBytes(output.toByteArray())
+                    if (exif in 2..8) android.media.ExifInterface(file.path).apply {
+                        setAttribute("Orientation", exif.toString())
+                        saveAttributes()
+                    }
+                    require(file.length() <= 5242880) { "压缩后图片仍超过 5 MB" }
+                    return image.copy(name = "img_${System.currentTimeMillis()}.jpg", mime = "image/jpeg",
+                        width = scaled.width, height = scaled.height)
+                }
+            } finally { if (scaled !== bitmap) scaled.recycle() }
+        } finally { bitmap.recycle() }
+    }
+    require(bytes <= 5242880) { "图片超过 5 MB" }
+    return image
+}
+
 /** Snapshot picker content once, so the bytes hashed and uploaded are identical even for cloud documents. */
 internal fun withUploadFile(
     context: Context, uri: Uri, kind: AttachmentKind, checkActive: () -> Unit,

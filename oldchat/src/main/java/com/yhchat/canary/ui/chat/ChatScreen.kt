@@ -1203,7 +1203,7 @@ fun ChatScreen(
             currentImageGallery = emptyList()
             currentImageIndex = 0
         }
-        com.yhchat.oldchat.OldImageViewer(
+        com.yhchat.canary.ui.components.ImageViewer(
             currentImageGallery.ifEmpty { listOf(currentImageUrl!!) }, currentImageIndex, dismissViewer
         )
     }

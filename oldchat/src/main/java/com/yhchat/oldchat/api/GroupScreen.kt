@@ -20,9 +20,22 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONArray
-
-private data class MemberRow(val id: Long, val name: String, val role: Int, val banned: Boolean,
-    val avatar: String, val title: String, val color: String)
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateContentSize
+import com.yhchat.oldchat.home.ImageUtils
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import com.yhchat.canary.ui.group.GroupMembersActivity
+import com.yhchat.canary.ui.components.ImageViewer
+import com.yhchat.canary.ui.components.imageViewerThumbnail
 private data class GroupOperation(val label: String, val method: String, val params: JSONObject)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -33,6 +46,7 @@ fun OldGroupDetailsScreen(
     groupName: String,
     onClose: () -> Unit,
     onUser: (Long) -> Unit,
+    owner: String,
     onLeave: () -> Unit
 ) {
     var history by rememberSaveable(chat) { mutableStateOf(false) }
@@ -57,7 +71,7 @@ fun OldGroupDetailsScreen(
                     OldHistoryMessage(row, onUser)
                 }
             } else {
-                OldGroupContent(access, chat, onHistory = { history = true }, onUser = onUser, onLeave = onLeave)
+                OldGroupContent(access, chat, groupName, owner, onHistory = { history = true }, onLeave = onLeave)
             }
         }
     }
@@ -87,50 +101,24 @@ private fun OldHistoryMessage(message: Message, onUser: (Long) -> Unit) {
 }
 
 @Composable
-private fun OldGroupContent(access: OldAccess, chat: Long, onHistory: () -> Unit,
-                   onUser: (Long) -> Unit, onLeave: () -> Unit) {
+private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, owner: String,
+                            onHistory: () -> Unit, onLeave: () -> Unit) {
+    val context = LocalContext.current
+    var preview by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var info by remember { mutableStateOf(JSONObject()) }
     var dialog by remember { mutableStateOf<Dialog?>(null) }
     var avatar by remember { mutableStateOf("") }
-    var members by remember { mutableStateOf(emptyList<MemberRow>()) }
-    var version by remember { mutableLongStateOf(0L) }
-    var more by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<MemberRow?>(null) }
     var confirm by remember { mutableStateOf<GroupOperation?>(null) }
     var editing by remember { mutableStateOf<String?>(null) }
     var files by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     fun params() = JSONObject().put("chat_id", chat)
-    suspend fun loadMembers(cursor: Long) {
-        val page = access.call("chat.members.diff", params().put("since_ver", cursor).put("limit", 200))
-        val users = page.rows("users").associateBy { it.optLong("user_id") }
-        val urls = access.run { api, session -> api.avatars(session, users.values.map { it.avatarRef() }) }
-        val merged = if (cursor == 0L) linkedMapOf<Long, MemberRow>() else members.associateByTo(linkedMapOf()) { it.id }
-        for (row in page.rows("members")) {
-            val id = row.optLong("user_id")
-            if (id <= 0) continue
-            if (row.optBoolean("left")) {
-                merged.remove(id)
-                continue
-            }
-            val user = users[id]
-            val until = row.optLong("ban_until")
-            merged[id] = MemberRow(id, row.text("group_nick").ifBlank { user?.name().orEmpty() }.ifBlank { id.toString() },
-                row.optInt("role"), until > (if (until < 10000000000L) System.currentTimeMillis() / 1000 else System.currentTimeMillis()),
-                urls[user?.avatarRef().orEmpty()].orEmpty(), row.text("group_title").ifBlank { user?.text("title").orEmpty() },
-                user?.text("title_color").orEmpty())
-        }
-        members = merged.values.sortedByDescending { it.role }
-        version = page.optLong("next_ver")
-        more = page.optBoolean("has_more") && version > cursor
-    }
     suspend fun refresh() {
         info = access.call("chats.getInfo", params())
         val ref = info.optJSONObject("chat")?.optJSONObject("ext")?.avatarRef().orEmpty()
         avatar = access.run { api, session -> api.avatars(session, listOf(ref))[ref].orEmpty() }
-        loadMembers(0)
         dialog = access.run { api, session -> api.dialogs(session).firstOrNull { it.id == chat } }
     }
     fun execute(action: suspend () -> Unit) {
@@ -154,6 +142,9 @@ private fun OldGroupContent(access: OldAccess, chat: Long, onHistory: () -> Unit
             refresh()
         }
     }
+    val membersLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        execute { refresh() }
+    }
     LaunchedEffect(chat) { execute { refresh() } }
     if (files) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { files = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
@@ -166,73 +157,107 @@ private fun OldGroupContent(access: OldAccess, chat: Long, onHistory: () -> Unit
     val role = info.optInt("my_role", info.optJSONObject("my_member")?.optInt("role") ?: 0)
     val nick = info.optJSONObject("my_member")?.optJSONObject("ext")?.text("group_nick").orEmpty()
     val fields = mapOf("title" to "群名称", "announcement" to "群公告", "group_nick" to "我的群昵称", "invite" to "邀请好友")
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row {
-            Text("群聊详情", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(enabled = !busy, onClick = { execute { refresh() } }) { Text("刷新") }
+    val title = ext.text("title").ifBlank { dialog?.title ?: groupName }
+    val groupInfo = GroupDetail(chat.toString(), title, avatar, group?.optInt("member_count") ?: 0)
+    if (preview && avatar.isNotBlank()) ImageViewer(listOf(avatar), 0, onDismiss = { preview = false })
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp)) {
+        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (error.isNotEmpty()) item {
+            Text(error, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
+            TextButton({ execute { refresh() } }) { Text("重试") }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-        LazyColumn {
-            item {
-                ListItem(headlineContent = { Text(ext.text("title").ifBlank { dialog?.title ?: "群聊" }) },
-                    leadingContent = { AsyncImage(avatar, "群头像", Modifier.size(56.dp)) },
-                    supportingContent = { Text("群号 $chat · ${group?.optInt("member_count") ?: members.size} 人") })
-                Row {
-                    TextButton(onHistory) { Text("搜索聊天记录") }
-                    TextButton({ files = true }) { Text("群文件") }
-                }
-                Text(ext.text("announcement").ifBlank { "暂无群公告" })
-                HorizontalDivider()
-                Text("群聊设置", style = MaterialTheme.typography.titleMedium)
-                TextButton(enabled = !busy, onClick = { editing = "group_nick" }) { Text("我的群昵称：${nick.ifBlank { "未设置" }}") }
-                dialog?.let { current ->
-                    GroupToggle("消息免打扰", current.muted, !busy) { value ->
+        item {
+            val onShareClick: () -> Unit = {
+                context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, "$title · 群号 $chat")
+                }, "分享群聊"))
+            }
+            SettingsGroup(
+                title = "群聊",
+                items = listOf(
+                    {
+                        GroupHeaderSettingsItem(
+                            groupInfo = groupInfo,
+                            onPreviewAvatar = { preview = true },
+                            onCopyGroupId = {
+                                val clipboardManager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                val clip = android.content.ClipData.newPlainText("groupId", groupInfo.groupId)
+                                clipboardManager.setPrimaryClip(clip)
+                                android.widget.Toast.makeText(context, "已复制群聊ID", android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                            onShareClick = onShareClick
+                        )
+                    },
+                    {
+                        SettingsItemCell(
+                            icon = Icons.Default.People,
+                            title = "群成员",
+                            subtitle = "${groupInfo.memberCount} 名成员",
+                            onClick = {
+                                membersLauncher.launch(GroupMembersActivity.intent(context, owner, chat))
+                            }
+                        )
+                    },
+                    { SettingsItemCell(Icons.Default.PersonAdd, "邀请好友", "通过好友用户 ID 邀请", { if (!busy) editing = "invite" }) }
+                )
+            )
+        }
+        item {
+            SettingsGroup("聊天设置", listOf(
+                { SettingsItemCell(Icons.Default.Campaign, "群公告", ext.text("announcement").ifBlank { "暂无群公告" }, {
+                    if (!busy && role >= 1) editing = "announcement" else editing = "read_announcement"
+                }) },
+                { SettingsItemCell(Icons.Default.Edit, "我的群昵称", nick.ifBlank { "未设置" }, { if (!busy) editing = "group_nick" }) },
+                { SettingsItemCell(Icons.Default.Search, "搜索聊天记录", "查找群内消息", onHistory) },
+                { SettingsItemCell(Icons.Default.Folder, "群文件", "查看群文件和共享内容", { files = true }) }
+            ))
+        }
+        dialog?.let { current -> item {
+            SettingsGroup("消息通知", listOf(
+                { GroupSwitchSettingsItem(Icons.Default.NotificationsOff, "免打扰", if (current.muted) "已开启" else "已关闭", current.muted, !busy, false) { value ->
                         execute {
                             access.run { api, session -> api.setMuted(session, current, value) }
                             dialog = current.copy(muted = value)
                         }
-                    }
-                    GroupToggle("折叠会话", current.folded, !busy) { value ->
+                } },
+                { GroupSwitchSettingsItem(Icons.Default.Archive, "折叠会话", if (current.folded) "已折叠" else "未折叠", current.folded, !busy, false) { value ->
                         execute {
                             access.call("dialogs.setSettings", params().put("muted", current.muted).put("folded", value).put("mute_until", 0))
                             dialog = current.copy(folded = value)
                         }
-                    }
+                } }
+            ))
+        } }
+        if (role >= 1) item {
+            val actions = mutableListOf<@Composable () -> Unit>()
+            if (role == 2) {
+                actions.add { SettingsItemCell(Icons.Default.Edit, "群名称", title, { if (!busy) editing = "title" }) }
+                actions.add { SettingsItemCell(Icons.Default.PhotoCamera, "更换群头像", "从相册选择图片", { if (!busy) picker.launch("image/*") }) }
+            }
+            mapOf("global_mute" to "全员禁言", "join_approval" to "入群审核", "discoverable" to "允许公开搜索").forEach { (key, label) ->
+                if (role == 2 || key == "global_mute") actions.add {
+                    GroupSwitchSettingsItem(Icons.Default.Settings, label, if (ext.optBoolean(key)) "已开启" else "已关闭",
+                        ext.optBoolean(key), !busy, false) { update(params().put(key, it)) }
                 }
-                if (role >= 1) {
-                    Text("群管理", style = MaterialTheme.typography.titleMedium)
-                    Row {
-                        TextButton(enabled = !busy, onClick = { editing = "announcement" }) { Text("编辑公告") }
-                        if (role == 2) {
-                            TextButton(enabled = !busy, onClick = { editing = "title" }) { Text("改群名") }
-                            TextButton(enabled = !busy, onClick = { picker.launch("image/*") }) { Text("换群头像") }
-                        }
-                    }
-                    mapOf("global_mute" to "全员禁言", "join_approval" to "入群审核", "discoverable" to "允许公开搜索").forEach { (key, label) ->
-                        if (role == 2 || key == "global_mute") GroupToggle(label, ext.optBoolean(key), !busy) { update(params().put(key, it)) }
-                    }
-                }
-                if (group != null) {
-                    TextButton(enabled = !busy, onClick = { editing = "invite" }) { Text("邀请好友") }
-                    TextButton(enabled = !busy, onClick = {
+            }
+            SettingsGroup("群管理", actions)
+        }
+        if (group != null) item {
+            SettingsGroup(items = listOf({ SettingsItemCell(Icons.Default.ExitToApp,
+                if (role == 2) "解散群聊" else "退出群聊", if (role == 2) "解散后无法恢复" else "退出后将不再接收群消息", {
+                    if (!busy) {
                         confirm = if (role == 2) GroupOperation("解散该群（无法恢复）", "chats.dissolve", params())
                         else GroupOperation("退出该群", "chats.leave", params())
-                    }) { Text(if (role == 2) "解散群聊" else "退出群聊", color = MaterialTheme.colorScheme.error) }
-                }
-                HorizontalDivider()
-                Text("群成员", style = MaterialTheme.typography.titleMedium)
-            }
-            items(members, key = { it.id }) { member ->
-                ListItem(headlineContent = { Text(member.name) },
-                    leadingContent = { AsyncImage(member.avatar, "${member.name}的头像", Modifier.size(42.dp)) },
-                    supportingContent = { Column { TitleLabel(member.title, member.color); Text(member.id.toString()) } },
-                    trailingContent = { Text(when (member.role) { 2 -> "群主"; 1 -> "管理员"; else -> if (member.banned) "已禁言" else "" }) },
-                    modifier = Modifier.clickable { if (role > member.role) selected = member else onUser(member.id) })
-            }
-            if (more) item { TextButton(enabled = !busy, onClick = { execute { loadMembers(version) } }) { Text("更多成员") } }
+                    }
+                }, isDestructive = true) }))
         }
     }
+    if (editing == "read_announcement") {
+        AlertDialog(onDismissRequest = { editing = null }, title = { Text("群公告") },
+            text = { Text(ext.text("announcement").ifBlank { "暂无群公告" }) },
+            confirmButton = { TextButton({ editing = null }) { Text("关闭") } })
+    } else
     editing?.let { key ->
         var value by remember(key) { mutableStateOf(if (key == "group_nick") nick else ext.text(key)) }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text(fields.getValue(key)) }, text = {
@@ -250,26 +275,6 @@ private fun OldGroupContent(access: OldAccess, chat: Long, onHistory: () -> Unit
             }
         }) { Text("确定") } }, dismissButton = { TextButton({ editing = null }) { Text("取消") } })
     }
-    selected?.let { member ->
-        fun operation(label: String, method: String, body: JSONObject) {
-            selected = null
-            confirm = GroupOperation("$label · ${member.name} (${member.id})", method, body)
-        }
-        fun target() = params().put("user_id", member.id)
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text(member.name) }, text = {
-            Column {
-                TextButton({ selected = null; onUser(member.id) }) { Text("查看资料") }
-                if (role == 2) {
-                    val label = if (member.role == 1) "取消管理员" else "设为管理员"
-                    TextButton({ operation(label, "chats.updateMember", target().put("role", if (member.role == 1) 0 else 1)) }) { Text(label) }
-                    TextButton({ operation("转让群主", "chats.transferOwner", params().put("new_owner_id", member.id)) }) { Text("转让群主") }
-                }
-                val label = if (member.banned) "解除禁言" else "禁言 10 分钟"
-                TextButton({ operation(label, "chats.banMember", target().put("minutes", if (member.banned) 0 else 10)) }) { Text(label) }
-                TextButton({ operation("移出群聊", "chats.kick", target()) }) { Text("移出群聊") }
-            }
-        }, confirmButton = { TextButton({ selected = null }) { Text("关闭") } })
-    }
     confirm?.let { op ->
         AlertDialog(onDismissRequest = { confirm = null }, title = { Text("确认操作") }, text = { Text(op.label) },
             confirmButton = { TextButton(enabled = !busy, onClick = {
@@ -281,12 +286,6 @@ private fun OldGroupContent(access: OldAccess, chat: Long, onHistory: () -> Unit
             }) { Text("确认") } }, dismissButton = { TextButton({ confirm = null }) { Text("取消") } })
     }
 }
-
-@Composable
-private fun GroupToggle(label: String, value: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    ListItem(headlineContent = { Text(label) }, trailingContent = { Switch(value, change, enabled = enabled) })
-}
-
 @Composable
 private fun GroupFiles(access: OldAccess, chat: Long, close: () -> Unit) {
     val handler = LocalUriHandler.current
@@ -338,6 +337,263 @@ private fun GroupFiles(access: OldAccess, chat: Long, close: () -> Unit) {
                     })
             }
             if (more && rows.isNotEmpty()) item { TextButton(enabled = !busy, onClick = { load(rows.last().getLong("seq")) }) { Text("加载更多") } }
+        }
+    }
+}
+private data class GroupDetail(val groupId: String, val name: String, val avatarUrl: String, val memberCount: Int)
+@Composable
+private fun GroupHeaderSettingsItem(
+    groupInfo: GroupDetail,
+    onPreviewAvatar: () -> Unit,
+    onCopyGroupId: () -> Unit,
+    onShareClick: () -> Unit
+) {
+    SettingsCustomItem {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = ImageUtils.createAvatarImageRequest(
+                    context = LocalContext.current,
+                    url = groupInfo.avatarUrl
+                ),
+                contentDescription = "群头像",
+                modifier = Modifier
+                    .size(60.dp)
+                    .imageViewerThumbnail(groupInfo.avatarUrl)
+                    .clip(CircleShape)
+                    .clickable(enabled = groupInfo.avatarUrl.isNotBlank()) { onPreviewAvatar() },
+                contentScale = ContentScale.Crop
+            )
+
+            Spacer(modifier = Modifier.width(16.dp))
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .animateContentSize()
+            ) {
+                Text(
+                    text = groupInfo.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "ID: ${groupInfo.groupId}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable(onClick = onCopyGroupId)
+                )
+                Text(
+                    text = "${groupInfo.memberCount} 名成员",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            IconButton(onClick = onShareClick) {
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = "分享群聊",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupSwitchSettingsItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    showLoading: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    SettingsCustomItem(onClick = if (enabled) ({ onCheckedChange(!checked) }) else null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            if (showLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = if (enabled) onCheckedChange else null,
+                    enabled = enabled
+                )
+            }
+        }
+    }
+}
+/**
+ * 设置组容器 (SplicedColumnGroup 风格)
+ */
+@Composable
+fun SettingsGroup(
+    title: String? = null,
+    items: List<@Composable () -> Unit>,
+    modifier: Modifier = Modifier
+) {
+    if (items.isEmpty()) return
+
+    Column(modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (!title.isNullOrEmpty()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
+            )
+        }
+
+        val cornerRadius = 24.dp
+        val smallRadius = 4.dp
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items.forEachIndexed { index, item ->
+                    val shape = when {
+                        items.size == 1 -> RoundedCornerShape(cornerRadius)
+                        index == 0 -> RoundedCornerShape(
+                            topStart = cornerRadius,
+                            topEnd = cornerRadius,
+                            bottomStart = smallRadius,
+                            bottomEnd = smallRadius
+                        )
+                        index == items.size - 1 -> RoundedCornerShape(
+                            topStart = smallRadius,
+                            topEnd = smallRadius,
+                            bottomStart = cornerRadius,
+                            bottomEnd = cornerRadius
+                        )
+                        else -> RoundedCornerShape(smallRadius)
+                    }
+
+                    Surface(
+                        shape = shape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item()
+                    }
+                }
+            }
+    }
+}
+
+/**
+ * 标准设置项
+ */
+@Composable
+fun SettingsItemCell(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    isDestructive: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            modifier = Modifier.size(24.dp),
+            tint = if (isDestructive) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+        )
+
+        Spacer(modifier = Modifier.width(16.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (isDestructive) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        )
+    }
+}
+/**
+ * 自定义内容的设置项
+ */
+@Composable
+fun SettingsCustomItem(
+    onClick: (() -> Unit)? = null,
+    title: String? = null,
+    content: @Composable () -> Unit
+) {
+    if (onClick != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+        ) {
+            content()
+        }
+    } else {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            content()
         }
     }
 }

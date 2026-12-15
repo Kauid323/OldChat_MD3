@@ -85,7 +85,7 @@ class OldChatApi(internal val rpc: Rpc) {
     private val random = SecureRandom()
     val social = SocialApi(rpc)
 
-    fun uploadPhoto(session: Session, file: java.io.File, image: Upload, checkActive: () -> Unit): Long {
+    internal fun uploadPhoto(session: Session, file: java.io.File, image: Upload, checkActive: () -> Unit): JSONObject {
         require(image.kind == MediaKind.IMAGE)
         return rpc.uploadMedia(session, file, image) { checkActive() }
     }
@@ -197,7 +197,7 @@ class OldChatApi(internal val rpc: Rpc) {
 
     fun sendMedia(session: Session, chatId: Long, file: java.io.File, media: Upload, progress: (Float) -> Unit) {
         require(chatId > 0)
-        val id = rpc.uploadMedia(session, file, media, progress)
+        val id = rpc.uploadMedia(session, file, media, progress).requireMediaId()
         progress(0.98f)
         val params = media.messageParams(chatId, id, file.length())
             .put("random_id", (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1))

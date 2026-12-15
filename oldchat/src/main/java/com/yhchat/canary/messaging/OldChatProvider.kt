@@ -18,6 +18,7 @@ import com.yhchat.canary.data.model.Contact
 import com.yhchat.oldchat.RpcException
 import com.yhchat.oldchat.api.Friend
 import com.yhchat.oldchat.api.OldChatApi
+import com.yhchat.oldchat.api.requireMediaId
 import com.yhchat.oldchat.api.Session
 import com.yhchat.oldchat.api.Quote
 import com.yhchat.oldchat.api.Message
@@ -170,41 +171,43 @@ internal class OldChatProvider(
         override suspend fun <T> run(block: (OldChatApi, Session) -> T): T = request(owner) { block(api, it) }
         override suspend fun upload(uri: Uri): String {
             var id = 0L
-            withPhotos(owner, listOf(uri), false) { _, ids -> id = ids.single() }
+            withPhotos(owner, listOf(uri), false) { _, photos -> id = photos.single().requireMediaId() }
             return id.toString()
         }
     }
 
     override suspend fun profile(user: String, target: Long) = request(user) { api.social.profile(it, target) }
 
-    private suspend fun withPhotos(user: String, photos: List<Uri>, avatar: Boolean,
-                                   send: (Session, List<Long>) -> Unit) {
+    private suspend fun withPhotos(user: String, photos: List<Uri>, avatar: Boolean, moment: Boolean = false,
+                                   send: (Session, List<org.json.JSONObject>) -> Unit) {
         val job = currentCoroutineContext()
         request(user) { account ->
             fun checkActive() {
                 job.ensureActive()
                 check(session === account) { "旧聊账号已切换" }
             }
-            val ids = mutableListOf<Long>()
+            val results = mutableListOf<org.json.JSONObject>()
             for (uri in photos) {
                 withUploadFile(context, uri, AttachmentKind.IMAGE, ::checkActive) { file, image ->
                     require(!avatar || file.length() <= 5L * 1024 * 1024) { "头像不能超过 5 MB" }
-                    ids += api.uploadPhoto(account, file, image, ::checkActive)
+                    val ready = if (moment) prepareMomentPhoto(file, image) else image
+                    checkActive()
+                    results += api.uploadPhoto(account, file, ready, ::checkActive)
                 }
             }
             checkActive()
-            send(account, ids)
+            send(account, results)
         }
     }
 
     override suspend fun editProfile(user: String, name: String?, bio: String?, avatar: Uri?) =
-        withPhotos(user, listOfNotNull(avatar), true) { account, ids -> api.social.edit(account, name, bio, ids.firstOrNull()) }
+        withPhotos(user, listOfNotNull(avatar), true) { account, photos -> api.social.edit(account, name, bio, photos.firstOrNull()?.requireMediaId()) }
 
     override suspend fun moments(user: String, target: Long?, before: Long?, friendsOnly: Boolean) =
         request(user) { api.social.moments(it, target, before, friendsOnly) }
 
     override suspend fun post(user: String, body: String, photos: List<Uri>, visibility: Int) =
-        withPhotos(user, photos, false) { account, ids -> api.social.post(account, body, ids, visibility) }
+        withPhotos(user, photos, false, moment = true) { account, results -> api.social.post(account, body, results, visibility) }
 
     override suspend fun like(user: String, moment: Moment) = request(user) { api.social.like(it, moment) }
     override suspend fun comment(user: String, id: Long, body: String, replyTo: Long?) =

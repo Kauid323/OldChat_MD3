@@ -12,7 +12,12 @@ import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
 @HiltAndroidApp
-class OldChatApplication : Application()
+class OldChatApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        com.yhchat.canary.ui.base.SystemBarUtils.installNavigationBarPolicy(this)
+    }
+}
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -21,6 +26,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { OldChatRoot(provider) }
+        setContent {
+            com.yhchat.canary.ui.base.SystemBarUtils.SetSystemNavigationBarColor(this@MainActivity)
+            OldChatRoot(provider)
+        }
     }
 }

@@ -1,6 +1,7 @@
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package com.yhchat.oldchat.social
+import com.yhchat.canary.ui.components.imageViewerThumbnail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,7 +70,7 @@ private fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long)
                         val index = row * 3 + col
                         AsyncImage(url, "查看图片 ${index + 1}",
                             Modifier.weight(1f).aspectRatio(if (post.images.size == 1) 1.4f else 1f)
-                                .clip(MaterialTheme.shapes.medium).clickable { onImage(index) }, contentScale = ContentScale.Crop)
+                                .imageViewerThumbnail(url).clip(MaterialTheme.shapes.medium).clickable { onImage(index) }, contentScale = ContentScale.Crop)
                     }
                     if (post.images.size > 2) repeat(3 - images.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -251,12 +252,12 @@ private fun ProfileHeader(profile: com.yhchat.oldchat.api.SocialProfile, mine: B
                 Box(Modifier.fillMaxWidth().height(176.dp).background(
                     Brush.linearGradient(listOf(colors.primaryContainer, colors.tertiaryContainer)))) {
                     if (profile.cover.isNotBlank()) AsyncImage(profile.cover, "查看封面",
-                        Modifier.fillMaxSize().clickable { onPreview(profile.cover) }, contentScale = ContentScale.Crop)
+                        Modifier.fillMaxSize().imageViewerThumbnail(profile.cover).clickable { onPreview(profile.cover) }, contentScale = ContentScale.Crop)
                 }
                 Surface(Modifier.padding(start = 20.dp, top = 126.dp).size(104.dp), shape = CircleShape,
                     color = colors.surfaceContainerLow) {
                     Avatar(profile.avatar, profile.name, Modifier.padding(5.dp).clip(CircleShape)
-                        .clickable(enabled = profile.avatar.isNotBlank()) { onPreview(profile.avatar) })
+                        .imageViewerThumbnail(profile.avatar).clickable(enabled = profile.avatar.isNotBlank()) { onPreview(profile.avatar) })
                 }
             }
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),

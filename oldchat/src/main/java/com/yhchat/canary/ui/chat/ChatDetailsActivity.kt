@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yhchat.canary.messaging.ChatProvider
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
-import com.yhchat.oldchat.OldImageViewer
+import com.yhchat.canary.ui.components.ImageViewer
 import com.yhchat.oldchat.api.OldGroupDetailsScreen
 import com.yhchat.oldchat.social.OldSocialScreen
 import com.yhchat.oldchat.social.PublishMomentScreen
@@ -51,12 +51,12 @@ class ChatDetailsActivity : ComponentActivity() {
             val openUser: (Long) -> Unit = { startActivity(profile(this, owner, it)) }
             var publishing by rememberSaveable { mutableStateOf(false) }
             YhchatCanaryTheme {
-                Box(Modifier.safeDrawingPadding()) {
+                Box {
                     when {
                         publishing -> PublishMomentScreen(owner) { publishing = false }
                         chat != null -> OldGroupDetailsScreen(
                             remember(chat) { provider.access(chat) }, chat.substringAfterLast(':').toLong(),
-                            intent.getStringExtra("name").orEmpty(), { finish() }, openUser,
+                            intent.getStringExtra("name").orEmpty(), { finish() }, openUser, owner,
                             onLeave = {
                                 setResult(RESULT_OK, Intent().putExtra(EXTRA_GROUP_ID, chat))
                                 finish()
@@ -64,7 +64,7 @@ class ChatDetailsActivity : ComponentActivity() {
                         )
                         else -> OldSocialScreen(owner, peer, { finish() },
                             { id, name, avatar -> ChatActivity.start(this@ChatDetailsActivity, owner, id, 1, name.orEmpty(), avatar) },
-                            openUser, { urls, index, close -> OldImageViewer(urls, index, close) }, { publishing = true })
+                            openUser, { urls, index, close -> ImageViewer(urls, index, close) }, { publishing = true })
                     }
                 }
             }

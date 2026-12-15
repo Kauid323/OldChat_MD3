@@ -85,11 +85,23 @@ class SocialApi internal constructor(private val rpc: Rpc) {
             images = row.images.mapNotNull { urls[it]?.takeIf(String::isNotBlank) }) }
     }
 
-    fun post(session: Session, body: String, images: List<Long>, visibility: Int) {
+    internal fun post(session: Session, body: String, images: List<JSONObject>, visibility: Int) {
         require(body.isNotBlank() || images.isNotEmpty()) { "请输入内容或选择图片" }
         require(visibility in 0..2 && images.size <= 9)
         val params = JSONObject().put("body", body.trim()).put("visibility", visibility)
-        if (images.isNotEmpty()) params.put("media_ids", JSONArray(images))
+        val ids = JSONArray()
+        val urls = JSONArray()
+        for (photo in images) {
+            val id = photo.optLong("media_id")
+            val ref = photo.text("media_ref").ifBlank {
+                if (id > 0) "ocmedia://pub/$id/orig" else photo.text("url")
+            }
+            check(ref.isNotBlank()) { "旧聊未返回图片引用" }
+            if (id > 0) ids.put(id)
+            urls.put(ref)
+        }
+        if (ids.length() > 0) params.put("media_ids", ids)
+        if (urls.length() > 0) params.put("media_urls", urls)
         rpc.call("moments.create", params, session.token)
     }
 

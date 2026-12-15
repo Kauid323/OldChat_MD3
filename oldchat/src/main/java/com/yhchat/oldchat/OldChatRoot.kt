@@ -1,6 +1,14 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package com.yhchat.oldchat
 
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.yhchat.canary.ui.components.AnimatedBottomNavigationBar
+import com.yhchat.canary.ui.components.NavigationItem
+import com.yhchat.canary.ui.components.rememberScrollAwareNavigationState
+import com.yhchat.canary.ui.components.ImageViewer
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.*
@@ -45,11 +53,11 @@ fun OldChatRoot(provider: ChatProvider) {
     }
     MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive()) {
         Surface(Modifier.fillMaxSize()) {
-            Box(Modifier.safeDrawingPadding()) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 val account = user
                 when {
                     !restored -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    account == null -> Login(provider)
+                    account == null -> Box(Modifier.safeDrawingPadding()) { Login(provider) }
                     else -> key(account) { Home(provider, account) }
                 }
             }
@@ -119,26 +127,41 @@ private fun Home(provider: ChatProvider, account: String) {
             Route.Create -> OldCreateGroupScreen(account, onBack = { if (stack.lastOrNull() == Route.Create) back() },
                 onOpenChat = { id, name -> back(); open(id, 2, name, null) },
                 model = androidx.lifecycle.viewmodel.compose.viewModel(key = "create:$account:${remember { java.util.UUID.randomUUID() }}"))
-            Route.Court -> CourtScreen(court, back)
+            Route.Court -> Box(Modifier.safeDrawingPadding()) { CourtScreen(court, back) }
             Route.Publish -> com.yhchat.oldchat.social.PublishMomentScreen(account, back)
             is Route.Profile -> OldSocialScreen(account, route.id, back,
-                { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) }, profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
-            null -> Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) {
+                { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) }, profile, { urls, index, close -> ImageViewer(urls, index, close) }, publish)
+            null -> Box(Modifier.fillMaxSize()) {
+                val navigationState = rememberScrollAwareNavigationState()
+                val scrollConnection = remember(navigationState) { navigationState.nestedScrollConnection() }
+                LaunchedEffect(tab, miniApp) { navigationState.show() }
+                val tabs = remember { listOf("消息" to Icons.Default.Chat, "联系人" to Icons.Default.People,
+                    "朋友圈" to Icons.Default.Public, "小程序" to Icons.Default.Apps, "我的" to Icons.Default.Person)
+                    .mapIndexed { index, (title, icon) -> NavigationItem(index.toString(), title, icon) }
+                }
+                        val bottomPadding by animateDpAsState(
+                            targetValue = if (navigationState.isVisible && miniApp == null) 80.dp else 0.dp,
+                            animationSpec = tween(
+                                durationMillis = 400,
+                                easing = LinearOutSlowInEasing
+                            ),
+                            label = "contentBottomPadding"
+                        )
+                val content = if (miniApp == null) Modifier.nestedScroll(scrollConnection).padding(bottom = bottomPadding)
+                    else Modifier.safeDrawingPadding()
+                Box(Modifier.fillMaxSize().then(content)) {
                     when (tab) {
                         0, 1 -> key(tab) { Directory(provider, account, tab == 1, open, profile, { stack.add(Route.Create) }) }
                         2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
-                            profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
+                            profile, { urls, index, close -> ImageViewer(urls, index, close) }, publish)
                         3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, miniApp, { miniApp = it }) { tab = 0 }
                         else -> Account(provider, account, profile) { stack.add(Route.Court) }
                     }
                 }
-                if (miniApp == null) NavigationBar {
-                    listOf("消息" to Icons.Default.Chat, "联系人" to Icons.Default.People,
-                        "朋友圈" to Icons.Default.Public, "小程序" to Icons.Default.Apps, "我的" to Icons.Default.Person).forEachIndexed { i, (label, icon) ->
-                        NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(label) })
-                    }
-                }
+                if (miniApp == null) AnimatedBottomNavigationBar(
+                    currentScreen = tab.toString(), visibleItems = tabs, onScreenChange = { tab = it.toInt() },
+                    modifier = Modifier.align(Alignment.BottomCenter), isVisible = navigationState.isVisible
+                )
             }
         }
     }
@@ -200,7 +223,7 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
         val groups = people.filter { it.name.contains(query, true) }.groupBy { it.chatType }
         var friendsExpanded by rememberSaveable { mutableStateOf(true) }
         var groupsExpanded by rememberSaveable { mutableStateOf(true) }
-        LazyColumn {
+        LazyColumn(contentPadding = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).asPaddingValues()) {
             if (contacts) {
                 for (type in listOf(1, 2)) {
                     val rows = groups[type].orEmpty()
@@ -232,7 +255,7 @@ private fun Account(provider: ChatProvider, account: String, profile: (Long) -> 
     val scope = rememberCoroutineScope()
     val access = remember(account) { provider.access(account) }
     var confirm by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
         TopAppBar(title = { Text("我的") })
         TextButton({ profile(account.substringAfter(':').toLong()) }) { Text("个人资料与朋友圈") }
         Surface(onClick = openCourt, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),

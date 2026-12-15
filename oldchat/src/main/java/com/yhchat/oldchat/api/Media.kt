@@ -158,7 +158,7 @@ internal class MediaLinks {
 }
 
 /** Proxy mode keeps all chunks inside the same encrypted RPC transport as messages. */
-internal fun Rpc.uploadMedia(session: Session, file: File, upload: Upload, progress: (Float) -> Unit): Long {
+internal fun Rpc.uploadMedia(session: Session, file: File, upload: Upload, progress: (Float) -> Unit): JSONObject {
     val size = file.length()
     require(size > 0) { "无法发送空文件" }
     val md5 = MessageDigest.getInstance("MD5")
@@ -179,7 +179,7 @@ internal fun Rpc.uploadMedia(session: Session, file: File, upload: Upload, progr
     val params = JSONObject().put("md5", md5.hex()).put("sha256", sha.hex()).put("size", size)
         .put("filename", upload.name.safeName()).put("mime", upload.mime).put("transport", "proxy")
     val init = call("media.uploadInit", params, session.token)
-    if (init.optBoolean("exists") && init.optLong("media_id") > 0) return init.getLong("media_id")
+    if (init.optBoolean("exists") && init.optLong("media_id") > 0) return init
     val id = init.optString("upload_id")
     check(id.isNotBlank() && id != "null" && init.optString("mode", "proxy") == "proxy") { "旧聊未提供分片上传通道" }
     java.io.DataInputStream(file.inputStream()).use { input ->
@@ -195,9 +195,14 @@ internal fun Rpc.uploadMedia(session: Session, file: File, upload: Upload, progr
         }
     }
     progress(0.95f)
-    return call("media.uploadComplete", JSONObject().put("upload_id", id), session.token)
-        .optLong("media_id").takeIf { it > 0 } ?: error("旧聊未返回媒体编号")
+    val complete = JSONObject().put("upload_id", id)
+    if (upload.kind == MediaKind.IMAGE && upload.width > 0 && upload.height > 0) {
+        complete.put("width", upload.width).put("height", upload.height)
+    }
+    return call("media.uploadComplete", complete, session.token)
 }
+
+internal fun JSONObject.requireMediaId() = optLong("media_id").takeIf { it > 0 } ?: error("旧聊未返回媒体编号")
 
 internal fun Upload.messageParams(chat: Long, id: Long, size: Long): JSONObject {
     val extra = JSONObject()

@@ -1,4 +1,5 @@
 package com.yhchat.canary.ui.chat.ChatComponents
+import com.yhchat.canary.ui.components.imageViewerThumbnail
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -160,7 +161,7 @@ private fun ImageMessageThumbnail(
     }
     var failed by remember(request) { mutableStateOf(false) }
     Box(
-        modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+        modifier.imageViewerThumbnail(url).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
             .combinedClickable(onClick = { onImageClick(url) }, onLongClick = onLongClick),
         contentAlignment = Alignment.Center
     ) {

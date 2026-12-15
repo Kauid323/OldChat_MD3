@@ -1,4 +1,4 @@
-package com.yhchat.oldchat
+package com.yhchat.canary.ui.components
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown

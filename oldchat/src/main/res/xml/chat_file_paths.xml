@@ -1,3 +1,4 @@
 <paths>
     <cache-path name="chat_camera" path="chat-camera/" />
+    <cache-path name="viewer_share" path="viewer-share/" />
 </paths>
