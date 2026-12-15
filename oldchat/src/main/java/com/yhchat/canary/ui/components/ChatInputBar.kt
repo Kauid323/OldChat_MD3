@@ -130,6 +130,17 @@ fun ChatInputBar(
 
     var isVoiceMode by remember { mutableStateOf(false) }
 
+    // 引用或 @ 时先退出语音模式，等 BasicTextField 挂载后再请求焦点。
+    LaunchedEffect(shouldShowKeyboard, isVoiceMode) {
+        if (shouldShowKeyboard) {
+            if (isVoiceMode) isVoiceMode = false
+            else {
+                focusRequester?.requestFocus()
+                keyboardController?.show()
+            }
+        }
+    }
+
     val voiceViewModel = remember(chatId) { VoiceMessageViewModel() }
     val voiceState by voiceViewModel.voiceState.collectAsState()
     val isRecording = voiceState.isRecording

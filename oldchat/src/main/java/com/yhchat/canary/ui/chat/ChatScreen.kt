@@ -774,7 +774,6 @@ fun ChatScreen(
 
                                 // 自动聚焦输入框并显示键盘
                                 coroutineScope.launch {
-                                    inputFocusRequester.requestFocus()
                                     shouldShowKeyboard = true
                                     delay(100)
                                     shouldShowKeyboard = false
@@ -819,7 +818,6 @@ fun ChatScreen(
 
                                 // 自动聚焦输入框并显示键盘
                                 coroutineScope.launch {
-                                    inputFocusRequester.requestFocus()
                                     // 触发键盘显示
                                     shouldShowKeyboard = true
                                     // 延迟重置状态，避免重复触发
