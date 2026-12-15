@@ -3,6 +3,9 @@
 package com.yhchat.oldchat.miniapp
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,23 +31,30 @@ import androidx.compose.ui.text.font.FontWeight
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 
+internal class LibraryState {
+    var packages by mutableStateOf(emptyList<MiniPackage>())
+    var loaded by mutableStateOf(false)
+}
+
 @Composable
-internal fun MiniAppsScreen(account: String, pkg: MiniPackage?, onSelect: (MiniPackage?) -> Unit, onBack: () -> Unit) {
+internal fun MiniAppsScreen(account: String, library: LibraryState, pkg: MiniPackage?, onSelect: (MiniPackage?) -> Unit, onBack: () -> Unit) {
     androidx.activity.compose.BackHandler(enabled = pkg == null, onBack = onBack)
+    val screens = rememberSaveableStateHolder()
     Surface(Modifier.fillMaxSize()) {
-        if (pkg == null) Library(account, onBack, onSelect)
-        else Player(pkg) { onSelect(null) }
+        Crossfade(pkg, Modifier.fillMaxSize(), animationSpec = tween(210), label = "miniLaunch") { current ->
+            if (current == null) screens.SaveableStateProvider("library") { library.Library(account, onBack, onSelect) }
+            else Player(current) { onSelect(null) }
+        }
     }
 }
 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Library(account: String, close: () -> Unit, launch: (MiniPackage) -> Unit) {
+private fun LibraryState.Library(account: String, close: () -> Unit, launch: (MiniPackage) -> Unit) {
     val context = LocalContext.current.applicationContext
     val store = remember(account) { MiniPackages(context, account) }
     val scope = rememberCoroutineScope()
-    var packages by remember { mutableStateOf(emptyList<MiniPackage>()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<MiniPackage?>(null) }
@@ -56,6 +66,7 @@ private fun Library(account: String, close: () -> Unit, launch: (MiniPackage) ->
         scope.launch {
             try {
                 packages = withContext(Dispatchers.IO) { action(); store.installed() }
+                loaded = true
                 packages.firstOrNull { it.id == openId }?.let(launch)
             }
             catch (e: CancellationException) { throw e }
@@ -63,7 +74,7 @@ private fun Library(account: String, close: () -> Unit, launch: (MiniPackage) ->
             finally { busy = false }
         }
     }
-    LaunchedEffect(store) { refresh() }
+    LaunchedEffect(store) { if (!loaded) refresh() }
     val market = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         refresh(it.data?.getStringExtra("open"))
     }
@@ -99,7 +110,7 @@ private fun Library(account: String, close: () -> Unit, launch: (MiniPackage) ->
                     }
                 }
             } }
-            if (packages.isEmpty() && !busy) item {
+            if (loaded && packages.isEmpty() && !busy) item {
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(32.dp)) {
                     Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -118,9 +129,9 @@ private fun Library(account: String, close: () -> Unit, launch: (MiniPackage) ->
                 Text("已安装 · ${packages.size}", Modifier.padding(8.dp), style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary)
             }
-            items(packages, key = { it.id }) { pkg ->
+            items(packages, key = { it.id }, contentType = { "package" }) { pkg ->
                 Surface(onClick = { launch(pkg) }, enabled = !busy, shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                    color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().animateItem()) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Surface(Modifier.size(58.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.tertiaryContainer) {
@@ -176,7 +187,9 @@ private fun Player(pkg: MiniPackage, close: () -> Unit) {
     Column(Modifier.fillMaxSize().imePadding()) {
         TopAppBar(title = {
             Column {
-                Text(page?.props?.get("title") as? String ?: pkg.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Crossfade(page?.props?.get("title") as? String ?: pkg.name, animationSpec = tween(180), label = "miniTitle") {
+                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 (page?.props?.get("subtitle") as? String)?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
             }
         }, navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } }, actions = {
@@ -192,7 +205,7 @@ private fun Player(pkg: MiniPackage, close: () -> Unit) {
                 Text(error, maxLines = 15, overflow = TextOverflow.Ellipsis)
             }
             page == null -> ContainedLoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
-            else -> key(page) { MiniWidget(page, Modifier.weight(1f).fillMaxWidth()) }
+            else -> MiniTransition(page, runtime.depth, Modifier.weight(1f).fillMaxWidth(), page.props["animate"] != false)
         }
     }
     runtime.prompt?.let { request -> key(request) { Prompt(request) } }

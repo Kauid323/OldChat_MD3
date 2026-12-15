@@ -4,6 +4,7 @@ package com.yhchat.oldchat.social
 import com.yhchat.canary.ui.components.imageViewerThumbnail
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -57,7 +58,7 @@ private fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long)
     }
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().animateContentSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable { showUser(post.authorId) },
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -124,7 +125,7 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
     val self = account.substringAfter(':').toLongOrNull() ?: return
     val mine = target == self
     val title = when { target == null -> "朋友圈"; mine -> "个人资料"; else -> "用户详情" }
-    LaunchedEffect(model) { model.open(account, target) }
+    LaunchedEffect(model, account, target) { model.open(account, target, returning = true) }
     LaunchedEffect(active, state.busy) {
         if (active != account && (active != null || state.error != null || state.profile != null)) onBack?.invoke()
     }
@@ -205,11 +206,13 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
                     if (target == null && state.friendsOnly) TextButton({ model.refresh(false) }) { Text("看看全部动态") }
                 }
             }
-            items(state.posts, key = { it.id }) { post ->
-                MomentCard(post, self, state.busy, showUser,
-                    onImage = { preview = post.images to it }, onLike = { model.like(post) },
-                    onComment = { index -> model.clearError(); replyIndex = index; commentId = post.id },
-                    onDelete = { model.clearError(); deleting = post.id })
+            items(state.posts, key = { it.id }, contentType = { "moment" }) { post ->
+                Box(Modifier.animateItem()) {
+                    MomentCard(post, self, state.busy, showUser,
+                        onImage = { preview = post.images to it }, onLike = { model.like(post) },
+                        onComment = { index -> model.clearError(); replyIndex = index; commentId = post.id },
+                        onDelete = { model.clearError(); deleting = post.id })
+                }
             }
             if (state.more) item {
                 TextButton(onClick = model::loadMore, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("加载更多") }

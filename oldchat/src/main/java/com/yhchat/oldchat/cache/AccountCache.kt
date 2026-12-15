@@ -21,6 +21,9 @@ internal object Reads {
     class Missing : IOException("本地尚无记录")
 }
 
+internal const val ACCOUNT_TTL = 15 * 60_000L
+internal fun rewardDay(time: Long) = (time + 8 * 3600_000L) / 86_400_000L
+
 /** One instance per authenticated account. The transport already serializes RPC. Local-only
  * rendering must never wait behind an outstanding network call. Credentials stay in Session. */
 internal class AccountCache(
@@ -29,6 +32,8 @@ internal class AccountCache(
     val resources = Resources(store)
     private val lock = Any()
     private val retryAfter = mutableMapOf<String, Long>()
+    @Volatile var profileRevision = 0L
+        private set
     private fun history(chat: Long) = Timeline(store, "history/$chat", chat)
     private fun feed(scope: String) = Timeline(store, "posts/$scope")
     private fun stamp(key: String) = "timestamps/$key"
@@ -36,7 +41,9 @@ internal class AccountCache(
     private fun dirty(key: String) { store.remove(stamp(key)); retryAfter.remove(key) }
     private fun fresh(key: String, ttl: Long): Boolean {
         val time = store.read(stamp(key))?.optLong("time") ?: return false
-        return now() - time in 0 until ttl
+        val current = now()
+        if ((key == "me" || key == "me.scratch.status") && rewardDay(time) != rewardDay(current)) return false
+        return current - time in 0 until ttl
     }
 
     private fun read(key: String, ttl: Long, saved: JSONObject?, force: Boolean = false, sync: () -> JSONObject): JSONObject {
@@ -169,9 +176,10 @@ internal class AccountCache(
             }
             "friends.list" -> snapshot("friends", 600_000)
             "users.profile" -> snapshot("profile/${p.getLong("user_id")}", 600_000)
-            "users.me" -> snapshot("me", 180_000)
+            "users.me" -> snapshot("me", ACCOUNT_TTL)
             "chats.getInfo" -> snapshot("info/$chat", 120_000)
-            "me.scratch.status", "titles.catalog" -> snapshot(method, 180_000)
+            "me.scratch.status" -> snapshot(method, ACCOUNT_TTL)
+            "titles.catalog" -> snapshot(method, 180_000)
             "messages.read" -> {
                 val seq = p.getLong("max_seq")
                 val key = "read/$chat"
@@ -265,6 +273,7 @@ internal class AccountCache(
             method.startsWith("friends.") -> { dirty("friends"); dirty("profile/${p.optLong("to_user_id")}") }
             method.startsWith("users.") || method.startsWith("me.") || method == "titles.equip" -> {
                 dirty("me"); dirty("titles.catalog"); dirty("me.scratch.status")
+                profileRevision++
             }
         }
     }

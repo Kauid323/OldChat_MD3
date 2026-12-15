@@ -3,6 +3,11 @@ package com.yhchat.oldchat.api
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import com.yhchat.oldchat.cache.*
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,31 +28,55 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-@Composable
-internal fun OldAccountPanel(access: OldAccess, provider: ChatProvider, account: String,
-    profile: () -> Unit, shortcuts: @Composable () -> Unit) {
-    var avatar by remember { mutableStateOf("") }
-    var editing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var data by remember(access) { mutableStateOf(JSONObject()) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
-    var uid by remember { mutableStateOf<String?>(null) }
-    var titles by remember { mutableStateOf<List<JSONObject>?>(null) }
-    var scratch by remember { mutableStateOf(false) }
-    var remaining by remember { mutableIntStateOf(-1) }
-    suspend fun refresh() {
-        data = access.call("users.me")
-        val ref = data.optJSONObject("user")?.avatarRef().orEmpty().ifBlank { data.avatarRef() }
-        avatar = access.run { api, session -> api.avatars(session, listOf(ref))[ref].orEmpty() }
-        remaining = data.optInt("scratch_remaining", -1)
+internal class AccountPanelState(val access: OldAccess, private val scope: CoroutineScope) {
+    var avatar by mutableStateOf("")
+    var data by mutableStateOf(JSONObject())
+    var busy by mutableStateOf(false)
+    var status by mutableStateOf("")
+    var remaining by mutableIntStateOf(-1)
+    private var cache: AccountCache? = null
+    private var revision = -1L
+    private var loadedAt = 0L
+    private var checking = false
+
+    private suspend fun refresh() {
+        val (store, version, result) = access.run { api, session ->
+            Triple(session.cache, session.cache.profileRevision, api.rpc.call("users.me", JSONObject(), session.token))
+        }
+        data = result
+        val ref = result.optJSONObject("user")?.avatarRef().orEmpty().ifBlank { result.avatarRef() }
+        avatar = if (ref.isBlank()) "" else access.run { api, session -> api.avatars(session, listOf(ref))[ref].orEmpty() }
+        remaining = result.optInt("scratch_remaining", -1)
         if (remaining < 0) {
             val info = access.call("me.scratch.status")
             remaining = info.optInt("remaining", info.optInt("remaining_count", -1))
         }
+        if (!Reads.local) {
+            cache = store
+            revision = version
+            loadedAt = System.currentTimeMillis()
+        }
     }
+
+    fun enter() {
+        val now = System.currentTimeMillis()
+        if (busy || checking || (cache?.profileRevision == revision && now - loadedAt in 0 until ACCOUNT_TTL &&
+                rewardDay(loadedAt) == rewardDay(now))) return
+        checking = true
+        scope.launch {
+            try {
+                if (data.length() == 0) Reads.localOnly { refresh() }
+                busy = data.length() == 0
+                refresh()
+                status = ""
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { status = e.message ?: "加载资料失败" }
+            finally { busy = false; checking = false }
+        }
+    }
+    fun reload() = perform(false) { Reads.force { refresh() }; "" }
     fun perform(change: Boolean = true, action: suspend () -> String) {
-        if (busy) return
+        if (busy || checking) return
         busy = true
         status = ""
         scope.launch {
@@ -61,7 +90,16 @@ internal fun OldAccountPanel(access: OldAccess, provider: ChatProvider, account:
             finally { busy = false }
         }
     }
-    LaunchedEffect(access) { perform(false) { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; refresh(); "" } }
+}
+
+@Composable
+internal fun AccountPanelState.OldAccountPanel(provider: ChatProvider, account: String,
+    profile: () -> Unit, shortcuts: @Composable () -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    var uid by remember { mutableStateOf<String?>(null) }
+    var titles by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var scratch by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(this) { enter(); onPauseOrDispose { } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { photo ->
         if (photo != null) perform {
             val id = access.upload(photo)
@@ -77,10 +115,12 @@ internal fun OldAccountPanel(access: OldAccess, provider: ChatProvider, account:
     }
     Surface(onClick = profile, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (avatar.isBlank()) Icon(Icons.Default.AccountCircle, null, Modifier.size(68.dp))
-                else AsyncImage(avatar, "头像", Modifier.size(68.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                Crossfade(avatar, label = "profileAvatar") { url ->
+                    if (url.isBlank()) Icon(Icons.Default.AccountCircle, null, Modifier.size(68.dp))
+                    else AsyncImage(url, "头像", Modifier.size(68.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                }
                 Column(Modifier.weight(1f)) {
                     Text(user.name().ifBlank { "个人资料" }, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -92,17 +132,16 @@ internal fun OldAccountPanel(access: OldAccess, provider: ChatProvider, account:
             Row(Modifier.fillMaxWidth()) {
                 listOf("旧币" to field("coins"), "信誉分" to field("reputation_score"), "连续签到" to "${field("checkin_streak")} 天").forEach { (label, value) ->
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(value, style = MaterialTheme.typography.titleLarge)
+                        Crossfade(value, label = "profileValue") { Text(it, style = MaterialTheme.typography.titleLarge) }
                         Text(label, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
         }
     }
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 28.dp))
-    if (status.isNotBlank()) Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(status, Modifier.weight(1f))
-        TextButton(enabled = !busy, onClick = { perform(false) { com.yhchat.oldchat.cache.Reads.force { refresh() }; "" } }) { Text("刷新账户") }
+    AnimatedVisibility(busy) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) }
+    AnimatedVisibility(status.isNotBlank()) {
+        Text(status, Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
     }
     shortcuts()
     SettingsGroup("个人资料", listOf(

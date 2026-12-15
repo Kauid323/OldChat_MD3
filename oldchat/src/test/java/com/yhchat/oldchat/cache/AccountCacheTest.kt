@@ -26,6 +26,49 @@ class AccountCacheTest {
         JSONArray(ids.map { JSONObject().put(key, it).put("body", "body-$it") }))
     private fun offline(): AccountCache = cache { _, _, _ -> error("unexpected network request") }
 
+    @Test fun accountTabReusesMemoryAndInvalidatesOnEditOrManualRefresh() = runBlocking {
+        var remote = 0
+        var reads = 0
+        val store = cache { method, _, _ ->
+            remote++
+            if (method == "users.me") JSONObject().put("nickname", "Test") else JSONObject().put("remaining", 2)
+        }
+        session.cache = store
+        val api = OldChatApi(store)
+        val access = object : com.yhchat.oldchat.api.OldAccess {
+            override suspend fun <T> run(block: (OldChatApi, Session) -> T): T { reads++; return block(api, session) }
+            override suspend fun upload(uri: android.net.Uri): String = error("no upload")
+        }
+        val panel = com.yhchat.oldchat.api.AccountPanelState(access, this)
+        suspend fun settle() { coroutineContext[kotlinx.coroutines.Job]!!.children.toList().forEach { it.join() } }
+        repeat(8) { panel.enter() }; settle()
+        assertEquals(2, remote)
+        assertEquals(2, panel.remaining)
+        val first = reads
+        repeat(10) { panel.enter() }; settle()
+        assertEquals(first, reads)
+        assertEquals(2, remote)
+        store.call("users.updateProfile", JSONObject(), "test")
+        panel.enter(); settle()
+        assertEquals(5, remote)
+        panel.reload(); settle()
+        assertEquals(7, remote)
+    }
+
+    @Test fun accountDiskCacheExpiresAtMidnightAndAfterFifteenMinutes() {
+        var calls = 0
+        val live = cache { _, _, _ -> JSONObject().put("count", ++calls) }
+        now = 16 * 3600_000L - 1000L
+        fun read() = live.call("users.me", JSONObject(), "test").getInt("count")
+        assertEquals(1, read())
+        now += 2000
+        assertEquals(2, read())
+        now += ACCOUNT_TTL - 1
+        assertEquals(2, offline().call("users.me", JSONObject(), "test").getInt("count"))
+        now++
+        assertEquals(3, read())
+    }
+
     @Test fun catalogsPersistPerSearchSortPageAndAccount() {
         var count = 0
         val live = cache { _, _, _ -> JSONObject().put("number", ++count) }

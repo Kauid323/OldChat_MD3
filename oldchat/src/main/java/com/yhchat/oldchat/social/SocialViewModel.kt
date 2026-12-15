@@ -36,7 +36,10 @@ class SocialViewModel @Inject constructor(private val provider: ChatProvider) : 
     private var target: Long? = null
     private var refreshOnIdle = false
 
-    fun open(user: String, peer: Long?) {
+    private var lastLoaded = -1L
+    fun open(user: String, peer: Long?, returning: Boolean = false) {
+        if (returning && ::owner.isInitialized && owner == user && target == peer &&
+            (mutable.value.busy || (lastLoaded >= 0 && android.os.SystemClock.elapsedRealtime() - lastLoaded < 90_000))) return
         owner = user
         target = peer
         // A post may finish while an earlier feed request is still running.
@@ -73,6 +76,7 @@ class SocialViewModel @Inject constructor(private val provider: ChatProvider) : 
         Reads.localOnly { loadPage(null, friendsOnly) }
         if (force) Reads.force { profile(); loadPage(null, friendsOnly) }
         else { profile(); loadPage(null, friendsOnly) }
+        lastLoaded = android.os.SystemClock.elapsedRealtime()
     }
 
     fun loadMore() = runAction {

@@ -7,21 +7,27 @@ local methods, meta, pages, modules, events = {}, {}, {}, {}, {}
 local function update(v,k,x)
   local p = attrs[v]
   p[k] = x
-  if k == 'children' or k == 'body' then
+  if k=='root' and p.kind=='navigator' then
+    assert(refs[x], 'navigator.root 必须是控件')
+    update(v,'children',{x})
+  elseif k == 'children' or k == 'body' then
     host.children(refs[v], p.body and {refs[p.body]} or (function()
       local t = {}
       for i,c in ipairs(p.children) do t[i] = assert(refs[c], '非法子控件') end
       return t
     end)())
     host.prop(refs[v], 'body', p.body ~= nil)
+    if p.kind=='navigator' and p.on_change then p.on_change(#p.children) end
   elseif k == 'actions' then
     local names = {}
     for i,a in ipairs(x or {}) do names[i] = a.text or ({plus='＋',search='搜索',add='＋',more='···'})[a.icon] or a.icon or '操作' end
     host.prop(refs[v], k, names)
   elseif k=='tabs' or (k=='items' and p.kind=='tabs') then
     local list={}
-    for i,item in ipairs(x) do
-      list[i]={title=item.title,text=item.text,icon=item.icon,view=refs[item.view]}
+    for i,item in ipairs(x or {}) do
+      if type(item)=='table' then
+        list[i]={title=item.title,text=item.text,icon=item.icon,view=refs[item.view] or refs[item],badge=item.badge}
+      else list[i]={title=tostring(item)} end
     end
     host.prop(refs[v],k,list)
   elseif k=='bottom' then host.prop(refs[v],k,refs[x])
@@ -71,7 +77,9 @@ local function make(kind,opts)
   end)
   if type(opts)=='string' then opts={text=opts} end
   opts = opts or {}
-  for k,x in pairs(opts) do if k~='items' and k~='children' and k~='body' then update(v,k,x) end end
+  if kind=='navigator' then p.animate=true end
+  for k,x in pairs(opts) do if k~='items' and k~='children' and k~='body' and k~='root' then update(v,k,x) end end
+  if opts.root then update(v,'root',opts.root) end
   if opts.items then update(v,'items',opts.items) end
   if opts.body then update(v,'body',opts.body) elseif opts.children then update(v,'children',opts.children) end
   return v
@@ -92,9 +100,37 @@ end
 function methods:clear() self.children={} end
 function methods:children() return attrs[self].children end
 function methods:child(i) return attrs[self].children[i] end
+function methods:can_pop() return self.kind=='navigator' and #self:children()>1 end
+function methods:depth() return self.kind=='navigator' and #self:children() or 0 end
+local function navigate(v,child,replace)
+  assert(v.kind=='navigator' and refs[child] and child~=v,'需要有效的导航控件')
+  local stack=v:children()
+  if stack[#stack]==child then return end
+  local next={}
+  for i,c in ipairs(stack) do
+    if c~=child and (not replace or i<#stack) then next[#next+1]=c end
+  end
+  next[#next+1]=child
+  v.children=next
+end
+function methods:push(child) navigate(self,child,false) end
+function methods:replace(child) navigate(self,child,true) end
+function methods:pop()
+  if not self:can_pop() then return false end
+  self:remove(self:depth()); return true
+end
+function methods:pop_to_root()
+  if not self:can_pop() then return false end
+  self.children={self:child(1)}; return true
+end
 function methods:find(id)
   if self.id==id then return self end
   if self.body then local found=self.body:find(id); if found then return found end end
+  for _,item in ipairs(self.tabs or (self.kind=='tabs' and self.items) or {}) do
+    local view=type(item)=='table' and (item.view or item)
+    if refs[view] then local found=view:find(id); if found then return found end end
+  end
+  if self.bottom then local found=self.bottom:find(id); if found then return found end end
   for _,c in ipairs(self:children()) do local found=c:find(id); if found then return found end end
 end
 function methods:hide() self.visible=false end
@@ -137,6 +173,17 @@ function nav.depth() return #pages end
 function nav.can_pop() return #pages>1 end
 function nav.set_title(title,sub) local p=nav.current(); if p then p.title=title; p.subtitle=sub end end
 function nav.set_actions(t) if nav.current() then nav.current().actions=t end end
+function nav.select_tab(i)
+  local p=nav.current()
+  if p and p.tabs and p.tabs[i] then p.selected=i end
+end
+function nav.set_tab_badge(i,count)
+  local p=nav.current()
+  if p and p.tabs and p.tabs[i] then
+    p.tabs[i].badge=math.max(0,tonumber(count) or 0)
+    p.tabs=p.tabs
+  end
+end
 local function lifecycle(name)
   local p=nav.current()
   if p then local f=p['on_'..name]; if f then f() end; if name~='destroy' then notify(name) end end
@@ -148,17 +195,36 @@ local function push(replace,page,...)
   assert(#pages<32,'页面层级过多')
   lifecycle('pause')
   if replace and #pages>0 then lifecycle('destroy'); table.remove(pages) end
-  table.insert(pages,page); host.show(refs[page]); lifecycle('resume'); return page
+  table.insert(pages,page); host.show(refs[page],#pages); lifecycle('resume'); return page
 end
 function nav.push(...) return push(false,...) end
 function nav.replace(...) return push(true,...) end
 function nav.pop(n)
   lifecycle('pause')
   for i=1,math.min(#pages,type(n)=='number' and math.max(1,n) or 1) do lifecycle('destroy'); table.remove(pages) end
-  if #pages==0 then nav.close() else host.show(refs[nav.current()]); lifecycle('resume') end
+  if #pages==0 then nav.close() else host.show(refs[nav.current()],#pages); lifecycle('resume') end
 end
 function nav.pop_to_root() if #pages>1 then nav.pop(#pages-1) end end
-function app.back() local p=nav.current(); if not (p and p.on_back and p.on_back()==true) then nav.pop() end end
+local function popVisible(v)
+  if not refs[v] or not v.visible or v.visibility=='gone' or v.visibility=='invisible' then return false end
+  local tabs=v.tabs or (v.kind=='tabs' and v.items)
+  if tabs and #tabs>0 then
+    local item=tabs[math.max(1,math.min(#tabs,v.selected or 1))]
+    if type(item)=='table' then return popVisible(item.view or item) end
+  elseif v.kind=='navigator' then
+    return popVisible(v:child(v:depth())) or v:pop()
+  elseif v.body then return popVisible(v.body)
+  else
+    local children=v:children()
+    for i=#children,1,-1 do if popVisible(children[i]) then return true end end
+  end
+  return false
+end
+function app.back()
+  local p=nav.current()
+  if popVisible(p) or (p and p.on_back and p.on_back()==true) then return end
+  nav.pop()
+end
 function nav.close() host.close() end
 app.close,app.exit=nav.close,nav.close
 ui.toast=app.toast

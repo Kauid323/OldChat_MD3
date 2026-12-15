@@ -16,6 +16,9 @@ import java.util.concurrent.TimeUnit.MILLISECONDS
 internal class MiniNode(val kind: String, private val dispatch: (String, Array<out Any?>) -> Unit) {
     val props = mutableStateMapOf<String, Any?>()
     val children = mutableStateListOf<MiniNode>()
+    var scrollOffset = 0
+    var listIndex = 0
+    var lastScrollCommand: Any? = null
     fun event(name: String, vararg args: Any?) = dispatch(name, args)
     fun change(key: String, value: Any?) {
         props[key] = value
@@ -50,6 +53,7 @@ private fun LuaValue.scalar(): Any? = when (type()) {
 
 internal class MiniRuntime(private val context: Context, private val pkg: MiniPackage, private val hideKeyboard: () -> Unit, private val exit: () -> Unit) {
     var page by mutableStateOf<MiniNode?>(null); private set
+    var depth by mutableIntStateOf(0); private set
     var errorText by mutableStateOf<String?>(null); private set
     var prompt by mutableStateOf<MiniPrompt?>(null); private set
     private val data = File(pkg.dir.parentFile, ".data/${pkg.id}")
@@ -184,7 +188,8 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
         }
         bind("show") { args ->
             val next = args.arg1().node()
-            main.post { if (!closed) page = next }
+            val level = args.optint(2, 1)
+            main.post { if (!closed) { depth = level; page = next } }
             LuaValue.NONE
         }
         bind("close") { main.post { if (!closed) exit() }; LuaValue.NONE }

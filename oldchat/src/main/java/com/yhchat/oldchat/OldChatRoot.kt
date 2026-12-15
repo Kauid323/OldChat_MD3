@@ -2,6 +2,8 @@
 package com.yhchat.oldchat
 
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.Crossfade
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -99,6 +101,11 @@ private fun Home(provider: ChatProvider, account: String) {
         ChatActivity.start(context, account, id, type, name, avatar)
     }
     var miniApp by remember(account) { mutableStateOf<com.yhchat.oldchat.miniapp.MiniPackage?>(null) }
+    val scope = rememberCoroutineScope()
+    val panel = remember(account, provider) { AccountPanelState(provider.access(account), scope) }
+    val directory = remember(account) { DirectoryState() }
+    val library = remember(account) { com.yhchat.oldchat.miniapp.LibraryState() }
+    val pages = rememberSaveableStateHolder()
     BackHandler(tab != 0 && miniApp == null) { tab = 0 }
     Box(Modifier.fillMaxSize()) {
         val navigationState = rememberScrollAwareNavigationState()
@@ -108,45 +115,50 @@ private fun Home(provider: ChatProvider, account: String) {
             "朋友圈" to Icons.Default.Public, "小程序" to Icons.Default.Apps, "我的" to Icons.Default.Person)
             .mapIndexed { index, (title, icon) -> NavigationItem(index.toString(), title, icon) }
         }
-                val bottomPadding by animateDpAsState(
-                    targetValue = if (navigationState.isVisible && miniApp == null) 80.dp else 0.dp,
-                    animationSpec = tween(
-                        durationMillis = 400,
-                        easing = LinearOutSlowInEasing
-                    ),
-                    label = "contentBottomPadding"
-                )
+        val bottomPadding by animateDpAsState(
+            targetValue = if (navigationState.isVisible && miniApp == null) 80.dp else 0.dp,
+            animationSpec = tween(275, easing = LinearOutSlowInEasing), label = "contentBottomPadding"
+        )
         val content = if (miniApp == null) Modifier.nestedScroll(scrollConnection).padding(bottom = bottomPadding)
             else Modifier.safeDrawingPadding()
-        Box(Modifier.fillMaxSize().then(content)) {
-            when (tab) {
-                0, 1 -> key(tab) { Directory(provider, account, tab == 1, open, profile, { context.startActivity(context.destination<CreateGroupActivity>(account)) }) }
-                2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
-                    profile, { urls, index, close -> ImageViewer(urls, index, close) })
-                3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, miniApp, { miniApp = it }) { tab = 0 }
-                else -> Account(provider, account, profile) { context.startActivity(context.destination<CourtActivity>(account)) }
+        Crossfade(tab, Modifier.fillMaxSize().then(content), animationSpec = tween(240), label = "homeTabs") { screen ->
+            pages.SaveableStateProvider("$account:$screen") {
+                when (screen) {
+                    0, 1 -> directory.Directory(provider, account, screen == 1, open, profile,
+                        { context.startActivity(context.destination<CreateGroupActivity>(account)) })
+                    2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
+                        profile, { urls, index, close -> ImageViewer(urls, index, close) })
+                    3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, library, miniApp, { miniApp = it }) { tab = 0 }
+                    else -> Account(panel, provider, account, profile) { context.startActivity(context.destination<CourtActivity>(account)) }
+                }
             }
         }
-        if (miniApp == null) AnimatedBottomNavigationBar(
-            currentScreen = tab.toString(), visibleItems = tabs, onScreenChange = { tab = it.toInt() },
-            modifier = Modifier.align(Alignment.BottomCenter), isVisible = navigationState.isVisible
+        AnimatedBottomNavigationBar(
+            currentScreen = tab.toString(), visibleItems = tabs, onScreenChange = { if (miniApp == null) tab = it.toInt() },
+            modifier = Modifier.align(Alignment.BottomCenter), isVisible = navigationState.isVisible && miniApp == null
         )
     }
 }
 
+private class DirectoryState {
+    var dialogs by mutableStateOf<List<Conversation>>(emptyList())
+    var people by mutableStateOf<List<Contact>>(emptyList())
+    var hasDialogs = false
+    var hasPeople = false
+}
+
 @Composable
-private fun Directory(provider: ChatProvider, account: String, contacts: Boolean,
+private fun DirectoryState.Directory(provider: ChatProvider, account: String, contacts: Boolean,
     open: (String, Int, String, String?) -> Unit, profile: (Long) -> Unit, create: () -> Unit) {
-    var dialogs by remember { mutableStateOf<List<Conversation>>(emptyList()) }
-    var people by remember { mutableStateOf<List<Contact>>(emptyList()) }
     var selected by remember { mutableStateOf<Conversation?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(if (contacts) !hasPeople else !hasDialogs) }
     var failure by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
     suspend fun fetchDirectory() {
-        if (contacts) people = provider.contacts(account) else dialogs = provider.conversations(account)
+        if (contacts) { people = provider.contacts(account); hasPeople = true }
+        else { dialogs = provider.conversations(account); hasDialogs = true }
     }
     suspend fun load(force: Boolean = false) {
         try {
@@ -193,8 +205,12 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
             focus, if (contacts) "搜索联系人、群聊" else "搜索会话名称、最新消息", searching)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-        val filtered = dialogs.filter { it.name.contains(query, true) || it.chatContent.contains(query, true) }
-        val groups = people.filter { it.name.contains(query, true) }.groupBy { it.chatType }
+        val filtered = if (contacts) emptyList() else remember(dialogs, query) {
+            if (query.isBlank()) dialogs else dialogs.filter { it.name.contains(query, true) || it.chatContent.contains(query, true) }
+        }
+        val groups = if (!contacts) emptyMap() else remember(people, query) {
+            people.filter { it.name.contains(query, true) }.groupBy { it.chatType }
+        }
         var friendsExpanded by rememberSaveable { mutableStateOf(true) }
         var groupsExpanded by rememberSaveable { mutableStateOf(true) }
         LazyColumn(contentPadding = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).asPaddingValues()) {
@@ -207,19 +223,23 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
                 for (type in listOf(1, 2)) {
                     val rows = groups[type].orEmpty()
                     val expanded = if (type == 1) friendsExpanded else groupsExpanded
-                    item { ContactGroupHeader(if (type == 1) "好友" else "群聊", rows.size, expanded, {
+                    item("section:$type", contentType = "header") { ContactGroupHeader(if (type == 1) "好友" else "群聊", rows.size, expanded, {
                         if (type == 1) friendsExpanded = !friendsExpanded else groupsExpanded = !groupsExpanded
                     }) }
-                    if (expanded) items(rows, key = { it.chatId }) { row ->
-                        ContactItem(row, profile, { perform { open(provider.resolveChat(account, row), type, row.name, row.avatarUrl) } })
+                    if (expanded) items(rows, key = { "$type:${it.chatId}" }, contentType = { "contact" }) { row ->
+                        Box(Modifier.animateItem()) {
+                            ContactItem(row, profile, { perform { open(provider.resolveChat(account, row), type, row.name, row.avatarUrl) } })
+                        }
                     }
                 }
             } else {
                 if (filtered.isEmpty() && !loading && failure == null) item {
                     Text(if (query.isEmpty()) "暂无会话" else "没有匹配的会话", Modifier.padding(16.dp))
                 }
-                items(filtered, key = { it.chatId }) { row ->
-                    ConversationItem(row, onClick = { open(row.chatId, row.chatType, row.name, row.avatarUrl) }, onLongClick = { selected = row })
+                items(filtered, key = { it.chatId }, contentType = { "conversation" }) { row ->
+                    Box(Modifier.animateItem()) {
+                        ConversationItem(row, onClick = { open(row.chatId, row.chatType, row.name, row.avatarUrl) }, onLongClick = { selected = row })
+                    }
                 }
             }
         }
@@ -230,9 +250,8 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
 }
 
 @Composable
-private fun Account(provider: ChatProvider, account: String, profile: (Long) -> Unit, openCourt: () -> Unit) {
+private fun Account(panel: AccountPanelState, provider: ChatProvider, account: String, profile: (Long) -> Unit, openCourt: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val access = remember(account) { provider.access(account) }
     var confirm by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -240,9 +259,12 @@ private fun Account(provider: ChatProvider, account: String, profile: (Long) -> 
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = { LargeTopAppBar(title = { Text("我的") }, scrollBehavior = scroll,
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            actions = { IconButton(settings) { Icon(Icons.Default.Settings, "设置") } }) }) { padding ->
+            actions = {
+                IconButton(panel::reload, enabled = !panel.busy) { Icon(Icons.Default.Refresh, "刷新账户") }
+                IconButton(settings) { Icon(Icons.Default.Settings, "设置") }
+            }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
-            OldAccountPanel(access, provider, account, { profile(account.substringAfter(':').toLong()) }) {
+            panel.OldAccountPanel(provider, account, { profile(account.substringAfter(':').toLong()) }) {
                 SettingsGroup(items = listOf(
                     { SettingsItemCell(Icons.Default.Settings, "设置", "外观、聊天与交互、布局和通知", settings) },
                     { SettingsItemCell(Icons.Default.EmojiEmotions, "表情包商店", "逛表情广场、管理我的收藏", {

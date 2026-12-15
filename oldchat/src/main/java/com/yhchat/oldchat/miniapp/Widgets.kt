@@ -3,6 +3,9 @@
 package com.yhchat.oldchat.miniapp
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -228,7 +231,7 @@ private fun MiniNode.Widget(modifier: Modifier) {
         "page" -> Page(m)
         "column", "vbox", "list", "row", "hbox", "scroll", "hscroll", "card", "section", "bubble" -> Linear(m)
         "grid" -> Grid(m)
-        "navigator" -> Box(m) { children.lastOrNull()?.let { MiniWidget(it, Modifier.fillMaxSize()) } }
+        "navigator" -> MiniTransition(children.lastOrNull(), children.size, m, flag("animate", true))
         "frame", "stack" -> Box(m) {
             children.forEach { child ->
                 val align = child.layoutAlign
@@ -278,7 +281,7 @@ private fun MiniNode.Page(modifier: Modifier) {
             body != null -> MiniWidget(body, area)
             else -> Linear(area)
         }
-        (props["bottom"] as? MiniNode)?.let { MiniWidget(it, Modifier.fillMaxWidth()) }
+        if (tabs.isNullOrEmpty()) (props["bottom"] as? MiniNode)?.let { MiniWidget(it, Modifier.fillMaxWidth()) }
     }
 }
 
@@ -294,7 +297,8 @@ private fun MiniNode.Linear(modifier: Modifier) {
     val gravity = str("gravity")
     var m = modifier
     if (scroll) {
-        val state = rememberScrollState()
+        val state = rememberScrollState(scrollOffset)
+        DisposableEffect(state) { onDispose { scrollOffset = state.value } }
         val density = LocalDensity.current.density
         LaunchedEffect(state, row, density) {
             var nearEnd = false
@@ -539,24 +543,58 @@ private fun MiniNode.Choice(modifier: Modifier) {
 }
 
 @Composable
+internal fun MiniTransition(node: MiniNode?, depth: Int, modifier: Modifier, animate: Boolean = true) {
+    if (!animate) {
+        Box(modifier) { node?.let { MiniWidget(it, Modifier.fillMaxSize()) } }
+        return
+    }
+    AnimatedContent(node to depth, modifier.clipToBounds(), contentKey = { it.first }, label = "miniPage",
+        transitionSpec = {
+            val direction = targetState.second.compareTo(initialState.second)
+            val enter = fadeIn(tween(225)) + slideInHorizontally(tween(270)) { direction * it / 12 }
+            val exit = fadeOut(tween(150)) + slideOutHorizontally(tween(205)) { -direction * it / 16 }
+            (enter togetherWith exit).using(null)
+        }) { (view, _) ->
+        if (view != null) MiniWidget(view, Modifier.fillMaxSize())
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun MiniNode.TabPages(modifier: Modifier, items: List<*>, page: Boolean) {
     if (items.isEmpty()) return
     val index = (num("selected", 1f).toInt() - 1).coerceIn(items.indices)
-    val bar: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items.forEachIndexed { i, item ->
-                FilterChip(selected = i == index, label = { Text(item.caption()) }, enabled = active, onClick = {
-                    change("selected", i + 1)
-                    if (page) event("on_tab", i + 1, i == index) else if (index != i) event("on_change", i + 1)
-                })
-            }
-        }
+    fun select(i: Int) {
+        change("selected", i + 1)
+        if (page) event("on_tab", i + 1, i == index) else if (index != i) event("on_change", i + 1)
     }
     Column(modifier) {
-        if (!page) bar()
+        if (!page) PrimaryScrollableTabRow(selectedTabIndex = index, edgePadding = 8.dp) {
+            items.forEachIndexed { i, item ->
+                Tab(selected = i == index, enabled = active, onClick = { select(i) }, text = { Text(item.caption(), maxLines = 1) })
+            }
+        }
         val view = (items[index] as? Map<*, *>)?.get("view") as? MiniNode ?: items[index] as? MiniNode ?: children.getOrNull(index)
-        Box(Modifier.fillMaxWidth().weight(1f)) { view?.let { MiniWidget(it, Modifier.fillMaxSize()) } }
-        if (page) bar()
+        MiniTransition(view, index, Modifier.fillMaxWidth().weight(1f), flag("animate", true))
+        if (page) {
+            (props["bottom"] as? MiniNode)?.let { MiniWidget(it, Modifier.fillMaxWidth()) }
+            val scroll = rememberScrollState()
+            NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0), containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = if (items.size <= 5) Modifier else Modifier.horizontalScroll(scroll).width((items.size * 80).dp)) {
+                items.forEachIndexed { i, item ->
+                    val spec = item as? Map<*, *>
+                    val title = item.caption()
+                    val count = spec?.get("badge").number().toInt()
+                    val icon = spec?.get("icon")?.toString().orEmpty().ifBlank { title }
+                    NavigationBarItem(selected = i == index, enabled = active, onClick = { select(i) }, icon = {
+                        BadgedBox(badge = {
+                            if (count > 0) Badge { Text(badgeLabel(count)) }
+                        }) { Icon(miniIcon(icon), if (title.isBlank()) "标签 ${i + 1}" else null) }
+                    }, label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (index == i) FontWeight.Bold else FontWeight.Normal) })
+                }
+            }
+        }
     }
 }
 
@@ -564,7 +602,11 @@ private fun MiniNode.TabPages(modifier: Modifier, items: List<*>, page: Boolean)
 private fun MiniNode.Listing(modifier: Modifier) {
     val rows = props["items"] as? List<*>
     val count = maxOf(children.size, rows?.size ?: num("count").toInt().coerceIn(0, 1000000))
-    val list = rememberLazyListState()
+    val list = rememberLazyListState(listIndex, scrollOffset)
+    DisposableEffect(list) { onDispose {
+        listIndex = list.firstVisibleItemIndex
+        scrollOffset = list.firstVisibleItemScrollOffset
+    } }
     val divider = props["divider"]
     LaunchedEffect(list) {
         var atTop = false
@@ -584,7 +626,10 @@ private fun MiniNode.Listing(modifier: Modifier) {
             moving = scrolling
         }
     }
-    LaunchedEffect(props["_invalidate"]) {
+    val command = props["_invalidate"]
+    LaunchedEffect(command) {
+        if (command == lastScrollCommand) return@LaunchedEffect
+        lastScrollCommand = command
         val pos = num("_position").toInt()
         if (count > 0 && pos != 0) {
             val index = (if (pos < 0) list.firstVisibleItemIndex - pos else pos - 1).coerceIn(0, count - 1)
@@ -631,12 +676,23 @@ private fun MiniNode.Cell(modifier: Modifier) {
     }
 }
 
-@Composable
-private fun MiniNode.Picture(modifier: Modifier) {
-    val source = str("src", str("image", str("url")))
-    val tint = props["tint"] ?: props["color"]
-    if (kind == "icon" || source.startsWith("icon:") || (kind == "cell" && source.isEmpty() && props["imageData"] == null)) {
-        val icon = when (str("name", str("icon", source)).removePrefix("icon:")) {
+private fun miniIcon(name: String) = when (name.removePrefix("icon:").lowercase()) {
+            "mine", "me", "profile", "user", "person", "我的" -> Icons.Default.Person
+            "index", "首页" -> Icons.Default.Home
+            "moments", "feed", "world", "朋友圈" -> Icons.Default.Public
+            "discover", "explore", "compass", "发现" -> Icons.Default.Explore
+            "music", "music_note", "音乐" -> Icons.Default.MusicNote
+            "list", "playlist", "列表" -> Icons.Default.List
+            "star", "favorite", "收藏" -> Icons.Default.Star
+            "messages", "message", "消息" -> Icons.Default.Chat
+            "group", "friends", "联系人" -> Icons.Default.People
+            "folder", "files" -> Icons.Default.Folder
+            "history" -> Icons.Default.History
+            "download" -> Icons.Default.Download
+            "video" -> Icons.Default.Videocam
+            "shop", "store" -> Icons.Default.Storefront
+            "photo", "image" -> Icons.Default.Image
+            "edit", "write" -> Icons.Default.Edit
             "plus" -> Icons.Default.Add
             "check" -> Icons.Default.Check
             "chevron_right" -> Icons.Default.ChevronRight
@@ -668,7 +724,14 @@ private fun MiniNode.Picture(modifier: Modifier) {
             "volume_off" -> Icons.Default.VolumeOff
             "disc" -> Icons.Default.Album
             else -> Icons.Default.Apps
-        }
+}
+
+@Composable
+private fun MiniNode.Picture(modifier: Modifier) {
+    val source = str("src", str("image", str("url")))
+    val tint = props["tint"] ?: props["color"]
+    if (kind == "icon" || source.startsWith("icon:") || (kind == "cell" && source.isEmpty() && props["imageData"] == null)) {
+        val icon = miniIcon(str("name", str("icon", source)))
         Icon(icon, str("description").ifEmpty { null }, modifier, tint = palette(tint, MaterialTheme.colorScheme.onSurface))
     } else {
         // The host resolves package resources. Never let a script give Coil a host file path.

@@ -14,9 +14,9 @@ class MiniBootstrapTest {
     private val queue = LinkedBlockingQueue<() -> Unit>()
     private val host = globals.load("""
         local n=0
-        return {app={},create=function(kind,callback) return {kind=kind} end,
+        return {app={},create=function(kind,callback) return {kind=kind,callback=callback} end,
           prop=function(v,k,x) v[k]=x end,children=function(v,t) v.children=t end,
-          show=function(v) shown=v end,module=function(name)
+          show=function(v,depth) shown=v; level=depth end,module=function(name)
             n=n+1; if n==1 then error('first') end
             return function() return {build=function() return ui.page{title=name} end} end
           end}
@@ -43,6 +43,39 @@ class MiniBootstrapTest {
         launch("assert(not pcall(require,'pages.login')); return nav.push(require('pages.login').build())")
         assertEquals(1, globals.get("nav").get("depth").call().toint())
         assertEquals("pages.login", globals.get("shown").get("title").tojstring())
+    }
+
+    @Test fun pageTabsKeepIconsBadgesSelectionAndReselection() {
+        launch("""
+            local page=ui.page{tabs={{title='Home',icon='home',view=ui.text('first')},
+              {title='Inbox',icon='chat',badge=3,view=ui.text{id='target',text='second'}}},
+              on_tab=function(index,same) assert(index==2 and same); nav.set_tab_badge(index,0) end}
+            nav.push(page)
+            nav.select_tab(2); nav.select_tab(99); nav.set_tab_badge(2,124)
+            assert(shown.selected==2 and shown.tabs[2].badge==124 and shown.tabs[2].icon=='chat')
+            assert(ui.find('target').text=='second')
+            shown.callback('on_tab',2,true)
+            assert(shown.tabs[2].badge==0 and shown.tabs[2].view.text=='second')
+        """)
+        assertEquals(1, globals.get("level").toint())
+    }
+
+    @Test fun backPopsVisibleNestedNavigatorBeforePage() {
+        launch("""
+            local left=ui.navigator{root=ui.text('a'),animate=false}
+            local right=ui.navigator{root=ui.text('b'),on_change=function(d) depth=d end}
+            nav.push(ui.page{title='main',tabs={{title='A',view=left},{title='B',view=right}}})
+            left:push(ui.text('hidden')); right:push(ui.text('detail')); nav.select_tab(2)
+            assert(right:can_pop() and depth==2 and not left.animate)
+            nav.push(ui.page{title='other'}); assert(level==2)
+            nav.replace(ui.page{title='replace'}); assert(level==2)
+            app.back(); assert(level==1 and shown.title=='main')
+            app.back(); assert(depth==1 and left:depth()==2 and not right:pop())
+            right:push(ui.text('third')); right:replace(ui.text('new'))
+            assert(right:depth()==2 and right:child(2).text=='new')
+            assert(right:pop_to_root() and not right:can_pop())
+        """)
+        assertEquals(1, globals.get("level").toint())
     }
 
     @Test fun callbackAndAsyncResumeReplaceLoadingText() {
