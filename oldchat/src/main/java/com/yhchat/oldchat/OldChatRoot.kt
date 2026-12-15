@@ -24,6 +24,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.yhchat.canary.data.model.Contact
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.messaging.ChatProvider
+import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.oldchat.api.*
 import com.yhchat.oldchat.home.*
 import com.yhchat.oldchat.social.OldSocialScreen
@@ -88,8 +89,6 @@ private fun Login(provider: ChatProvider) {
 }
 
 private sealed interface Route : java.io.Serializable {
-    data class Chat(val id: String, val type: Int, val name: String) : Route
-    data class Group(val chat: Chat) : Route
     data class Profile(val id: Long) : Route
     data object Create : Route
     data object Publish : Route
@@ -105,7 +104,10 @@ private fun Home(provider: ChatProvider, account: String) {
     val route = stack.lastOrNull()
     val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
     val profile: (Long) -> Unit = { if (it > 0) stack.add(Route.Profile(it)) }
-    val open: (String, Int, String) -> Unit = { id, type, name -> stack.add(Route.Chat(id, type, name)) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val open: (String, Int, String, String?) -> Unit = { id, type, name, avatar ->
+        ChatActivity.start(context, account, id, type, name, avatar)
+    }
     val access = remember(account) { provider.access(account) }
     val court = remember(access) { CourtStore(access) }
     val publish: () -> Unit = { if (stack.lastOrNull() != Route.Publish) stack.add(Route.Publish) }
@@ -114,22 +116,18 @@ private fun Home(provider: ChatProvider, account: String) {
     BackHandler(route != null, back)
     key(route) {
         when (route) {
-            is Route.Chat -> ChatScreen(provider, account, route.id, route.type, route.name, back,
-                { stack.add(Route.Group(route)) }, profile)
-            is Route.Group -> OldGroupDetailsScreen(access, route.chat.id.substringAfterLast(':').toLong(),
-                route.chat.name, back, profile, { stack.clear(); tab = 0 })
             Route.Create -> OldCreateGroupScreen(account, onBack = { if (stack.lastOrNull() == Route.Create) back() },
-                onOpenChat = { id, name -> back(); open(id, 2, name) },
+                onOpenChat = { id, name -> back(); open(id, 2, name, null) },
                 model = androidx.lifecycle.viewmodel.compose.viewModel(key = "create:$account:${remember { java.util.UUID.randomUUID() }}"))
             Route.Court -> CourtScreen(court, back)
             Route.Publish -> com.yhchat.oldchat.social.PublishMomentScreen(account, back)
             is Route.Profile -> OldSocialScreen(account, route.id, back,
-                { id, name, _ -> open(id, 1, name.orEmpty()) }, profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
+                { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) }, profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
             null -> Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         0, 1 -> key(tab) { Directory(provider, account, tab == 1, open, profile, { stack.add(Route.Create) }) }
-                        2 -> OldSocialScreen(account, null, null, { id, name, _ -> open(id, 1, name.orEmpty()) },
+                        2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
                             profile, { urls, index, close -> OldImageViewer(urls, index, close) }, publish)
                         3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, miniApp, { miniApp = it }) { tab = 0 }
                         else -> Account(provider, account, profile) { stack.add(Route.Court) }
@@ -148,7 +146,7 @@ private fun Home(provider: ChatProvider, account: String) {
 
 @Composable
 private fun Directory(provider: ChatProvider, account: String, contacts: Boolean,
-    open: (String, Int, String) -> Unit, profile: (Long) -> Unit, create: () -> Unit) {
+    open: (String, Int, String, String?) -> Unit, profile: (Long) -> Unit, create: () -> Unit) {
     var dialogs by remember { mutableStateOf<List<Conversation>>(emptyList()) }
     var people by remember { mutableStateOf<List<Contact>>(emptyList()) }
     var selected by remember { mutableStateOf<Conversation?>(null) }
@@ -211,7 +209,7 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
                         if (type == 1) friendsExpanded = !friendsExpanded else groupsExpanded = !groupsExpanded
                     }) }
                     if (expanded) items(rows, key = { it.chatId }) { row ->
-                        ContactItem(row, profile, { perform { open(provider.resolveChat(account, row), type, row.name) } })
+                        ContactItem(row, profile, { perform { open(provider.resolveChat(account, row), type, row.name, row.avatarUrl) } })
                     }
                 }
             } else {
@@ -219,7 +217,7 @@ private fun Directory(provider: ChatProvider, account: String, contacts: Boolean
                     Text(if (query.isEmpty()) "暂无会话" else "没有匹配的会话", Modifier.padding(16.dp))
                 }
                 items(filtered, key = { it.chatId }) { row ->
-                    ConversationItem(row, onClick = { open(row.chatId, row.chatType, row.name) }, onLongClick = { selected = row })
+                    ConversationItem(row, onClick = { open(row.chatId, row.chatType, row.name, row.avatarUrl) }, onLongClick = { selected = row })
                 }
             }
         }

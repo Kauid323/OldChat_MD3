@@ -22,6 +22,9 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     api(libs.androidx.paging.common)
+    implementation("androidx.paging:paging-compose:${libs.versions.paging.get()}")
+    implementation("androidx.paging:paging-runtime:${libs.versions.paging.get()}")
+    implementation("dev.chrisbanes.haze:haze:1.6.10")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
