@@ -186,6 +186,14 @@ private class PrivateFiles(private val root: File) {
 
     // Reject links even when the target doesn't exist (canonicalFile alone misses these).
     private fun checkEntry(file: File) {
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            val attrs = try {
+                java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
+                    java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            } catch (_: java.nio.file.NoSuchFileException) { return }
+            require(attrs.isRegularFile || attrs.isDirectory) { "不支持的文件类型" }
+            return
+        }
         try {
             val mode = Os.lstat(file.path).st_mode
             require(OsConstants.S_ISREG(mode) || OsConstants.S_ISDIR(mode)) { "不支持的文件类型" }
@@ -249,7 +257,7 @@ private class PrivateFiles(private val root: File) {
                 if (append && target.exists()) target.inputStream().use { copy(it) }
                 copy(input)
             }
-            Os.rename(staging.path, target.path)
+            check(staging.renameTo(target)) { "写入小程序数据失败" }
         } finally {
             staging.delete()
         }

@@ -68,16 +68,18 @@ private fun GroupFiles(access: OldAccess, chat: Long, back: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf(FileCategory.All) }
     var input by rememberSaveable { mutableStateOf("") }
     var keyword by rememberSaveable { mutableStateOf("") }
+    var refreshFor by remember { mutableStateOf<String?>(null) }
     var version by remember { mutableIntStateOf(0) }
     LaunchedEffect(input) {
         if (input.isNotBlank()) delay(400)
+        if (keyword != input.trim()) refreshFor = null
         keyword = input.trim()
     }
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = { LargeTopAppBar(title = { Text("群文件") }, scrollBehavior = scroll,
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-            actions = { IconButton({ version++ }) { Icon(Icons.Default.Refresh, "刷新文件") } }) }) { padding ->
+            actions = { IconButton({ refreshFor = keyword; version++ }) { Icon(Icons.Default.Refresh, "刷新文件") } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             OutlinedTextField(input, { input = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                 singleLine = true, placeholder = { Text("搜索群文件名") }, shape = MaterialTheme.shapes.extraLarge,
@@ -90,13 +92,13 @@ private fun GroupFiles(access: OldAccess, chat: Long, back: () -> Unit) {
                         leadingIcon = if (filter == value) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null)
                 }
             }
-            key(keyword) { FileResults(access, chat, keyword, filter, version) }
+            key(keyword, version) { FileResults(access, chat, keyword, filter, refreshFor == keyword) }
         }
     }
 }
 
 @Composable
-private fun FileResults(access: OldAccess, chat: Long, keyword: String, filter: FileCategory, version: Int) {
+private fun FileResults(access: OldAccess, chat: Long, keyword: String, filter: FileCategory, forceRefresh: Boolean) {
     val context = LocalContext.current
     val download = remember { AttachmentDownload(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -107,7 +109,6 @@ private fun FileResults(access: OldAccess, chat: Long, keyword: String, filter: 
     var error by remember { mutableStateOf("") }
     var opening by remember { mutableStateOf<Long?>(null) }
     val list = rememberLazyListState()
-    val initialVersion = remember { version }
     suspend fun fetch(before: Long) {
         val (rows, hasMore) = access.run { api, session ->
             val page = api.rpc.call("messages.listFiles", JSONObject().put("chat_id", chat).put("keyword", keyword)
@@ -135,7 +136,7 @@ private fun FileResults(access: OldAccess, chat: Long, keyword: String, filter: 
         catch (e: Exception) { error = e.message ?: "文件加载失败" }
         finally { loading = false }
     }
-    LaunchedEffect(version) { load(0, version != initialVersion) }
+    LaunchedEffect(Unit) { load(0, forceRefresh) }
     LaunchedEffect(filter) { list.scrollToItem(0) }
     val visible = remember(files, filter) { files.filter { filter == FileCategory.All || it.category == filter ||
         (filter == FileCategory.Downloaded && it.downloaded) } }

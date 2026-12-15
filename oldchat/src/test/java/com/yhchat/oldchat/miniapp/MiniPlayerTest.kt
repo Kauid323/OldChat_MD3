@@ -35,7 +35,9 @@ class MiniPlayerTest {
             """)
             add("pages/home.lua", """
                 return {build=function()
-                  return ui.page{title='首页',body=ui.scroll{children={ui.text(storage.get('scene')),ui.button('确定')}}}
+                  assert(fs.write('images/icon.img','sample'))
+                  return ui.page{title='首页',body=ui.scroll{children={ui.text(storage.get('scene')),ui.button('确定'),
+                    ui.image{src=fs.path('images/icon.img')}}}}
                 end}
             """)
         }
@@ -52,6 +54,7 @@ class MiniPlayerTest {
             val page = checkNotNull(runtime.page)
             assertEquals("首页", page.props["title"])
             assertEquals("home", page.children.single().children.first().props["text"])
+            assertArrayEquals("sample".toByteArray(), page.children.single().children.last().props["imageData"] as ByteArray)
         } finally { runtime.dispose() }
     }
 }

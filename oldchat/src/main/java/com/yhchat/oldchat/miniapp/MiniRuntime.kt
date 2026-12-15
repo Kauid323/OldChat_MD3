@@ -102,6 +102,15 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
         require(file.path.startsWith(dir.canonicalPath + File.separator) && file.isFile) { "找不到资源 $name" }
         return file
     }
+    private fun picture(name: String): File {
+        if (!name.startsWith("file://")) return asset(name)
+        val root = File(data, "data").canonicalFile
+        val uri = android.net.Uri.parse(name)
+        require(uri.authority.isNullOrEmpty())
+        val image = File(requireNotNull(uri.path)).canonicalFile
+        require(image.path.startsWith(root.path + File.separator) && image.isFile)
+        return image
+    }
     private fun script(path: String): LuaValue {
         require(!path.startsWith("data/") && path.endsWith(".lua"))
         return asset(path).readBytes().inputStream().use { globals.load(it, "@$path", "t", globals) }
@@ -131,7 +140,7 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
         }
         node.props[key] = result
         if (key in listOf("src", "image", "url") && result is String) {
-            node.props["imageData"] = runCatching { asset(result).takeIf { it.length() <= 4_194_304 }?.readBytes() }.getOrNull()
+            node.props["imageData"] = runCatching { picture(result).takeIf { it.length() <= 4_194_304 }?.readBytes() }.getOrNull()
         }
     }
     private fun bridge() = LuaTable().apply {
