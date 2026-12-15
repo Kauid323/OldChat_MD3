@@ -41,6 +41,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation("org.luaj:luaj-jse:3.0.1")
+    implementation("androidx.media3:media3-exoplayer:1.3.1")
+    implementation("androidx.media3:media3-ui:1.3.1")
     implementation(libs.okhttp)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.bouncycastle:bcprov-jdk15to18:1.83")

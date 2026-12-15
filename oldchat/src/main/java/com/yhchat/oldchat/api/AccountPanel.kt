@@ -155,6 +155,7 @@ internal fun OldAccountPanel(access: OldAccess, provider: ChatProvider, account:
                 items(owned) { item ->
                     val equipped = item.optBoolean("equipped")
                     ListItem(headlineContent = { TitleLabel(item.text("name"), item.text("color")) },
+                        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                         trailingContent = { Text(if (equipped) "卸下" else "佩戴") }, modifier = Modifier.clickable {
                             titles = null
                             perform {

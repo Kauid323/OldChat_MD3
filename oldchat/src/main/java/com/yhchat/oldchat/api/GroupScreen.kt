@@ -50,14 +50,13 @@ fun OldGroupDetailsScreen(
     owner: String,
     onLeave: () -> Unit
 ) {
-    var history by rememberSaveable(chat) { mutableStateOf(false) }
-    val back: () -> Unit = { if (history) history = false else onClose() }
-    BackHandler(onBack = back)
+    val context = LocalContext.current
+    val back = onClose
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text(if (history) "聊天记录" else groupName.ifBlank { "群聊详情" }) },
+                title = { Text(groupName.ifBlank { "群聊详情" }) },
                 navigationIcon = {
                     IconButton(onClick = back) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -67,36 +66,10 @@ fun OldGroupDetailsScreen(
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            if (history) {
-                OldChatHistory(access, chat, back, showHeader = false) { row ->
-                    OldHistoryMessage(row, onUser)
-                }
-            } else {
-                OldGroupContent(access, chat, groupName, owner, onHistory = { history = true }, onLeave = onLeave)
-            }
-        }
-    }
-}
-
-@Composable
-private fun OldHistoryMessage(message: Message, onUser: (Long) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        coil.compose.AsyncImage(
-            model = message.avatar,
-            contentDescription = "${message.name}的头像",
-            modifier = Modifier.size(38.dp).clickable { onUser(message.senderId) }
-        )
-        Column(Modifier.weight(1f)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(message.name, style = MaterialTheme.typography.labelMedium, modifier = Modifier.clickable { onUser(message.senderId) })
-                TitleLabel(message.title, message.titleColor)
-            }
-            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    message.quote?.let { Text("${it.name}：${it.text}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Text(message.displayText, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+            OldGroupContent(access, chat, groupName, owner, onHistory = {
+                context.startActivity(context.destination<com.yhchat.oldchat.ChatSearchActivity>(owner)
+                    .putExtra("chat", chat).putExtra("name", groupName).putExtra("type", 2))
+            }, onLeave = onLeave)
         }
     }
 }

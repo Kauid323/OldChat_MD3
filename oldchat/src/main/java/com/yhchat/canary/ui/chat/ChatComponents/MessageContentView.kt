@@ -1,5 +1,7 @@
 package com.yhchat.canary.ui.chat.ChatComponents
 import com.yhchat.canary.ui.components.imageViewerThumbnail
+import com.yhchat.oldchat.destination
+import com.yhchat.oldchat.ForwardDetailActivity
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -50,6 +52,7 @@ import com.yhchat.canary.ui.components.MessageSelectionContainer
 import com.yhchat.oldchat.home.ImageUtils
 
 /** OldChat supplies resolved attachment URLs separately from the message body. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageContentView(
     message: ChatMessage,
@@ -64,7 +67,8 @@ fun MessageContentView(
     onQuote: (String, String) -> Unit = { _, _ -> },
     onRecall: (String) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
-    onError: (String) -> Unit = {}
+    onError: (String) -> Unit = {},
+    openNested: (() -> Unit)? = null
 ) {
     val textColor = chatBubbleContentColor(isMyMessage)
     if (message.msgDeleteTime != null) {
@@ -73,6 +77,27 @@ fun MessageContentView(
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         when {
+            content.forward != null -> {
+                val record = content.forward
+                val context = LocalContext.current
+                val open: () -> Unit = openNested ?: {
+                    message.chatId?.let { key ->
+                        context.startActivity(context.destination<ForwardDetailActivity>(key.substringBeforeLast(':'))
+                            .putExtra("chat", key.substringAfterLast(':').toLong()).putExtra("seq", message.msgSeq ?: 0L)
+                            .putExtra("type", message.chatType ?: 1))
+                    }
+                }
+                Column(Modifier.widthIn(min = 148.dp, max = 272.dp).combinedClickable(onClick = open, onLongClick = onLongClick),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(record.title, color = textColor, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    record.lines.take(3).forEach { (_, row) ->
+                        Text("${row.name}：${row.displayText}", style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = .8f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = textColor.copy(alpha = .2f))
+                    Text("查看 ${record.lines.size} 条聊天记录  ›", color = textColor, style = MaterialTheme.typography.labelMedium)
+                }
+            }
             contentType == 2 && !content.imageUrl.isNullOrBlank() -> {
                 ImageMessageThumbnail(
                     content.imageUrl, enableHardware, onImageClick, onLongClick,
@@ -87,7 +112,7 @@ fun MessageContentView(
                 content.fileSize, textColor, onLongClick, onError
             )
             contentType == 10 && !content.videoUrl.isNullOrBlank() -> VideoMessageView(
-                content.videoUrl, content.audioTime ?: 0L, textColor, onLongClick, onError
+                content.videoUrl, content.audioTime ?: 0L, textColor, onLongClick, onError, content.videoThumb, content.width, content.height
             )
             contentType == 11 && !content.audioUrl.isNullOrBlank() -> AudioMessageView(
                 content.audioUrl, content.audioTime ?: 0L, textColor, onLongClick, onError

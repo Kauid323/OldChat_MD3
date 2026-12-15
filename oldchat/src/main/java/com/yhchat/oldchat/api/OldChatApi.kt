@@ -26,20 +26,20 @@ data class Friend(val id: Long, val name: String, val avatar: String, val chatId
 data class Quote(val seq: Long?, val senderId: Long, val name: String, val text: String, val kind: String = "text")
 
 // OldChat v2 quotes are embedded in the body of an ordinary text message.
-private fun String.quoteBody(): JSONObject? {
+internal fun String.quoteBody(): JSONObject? {
     if (!trimStart().startsWith('{') || !contains("\"quote\"")) return null
     return runCatching { JSONObject(this) }.getOrNull()?.takeIf {
         it.optJSONObject("quote") != null && it.opt("text") is String
     }
 }
 
-private fun JSONObject.parseQuote(chatId: Long): Quote {
+internal fun JSONObject.parseQuote(chatId: Long): Quote {
     val kind = text("type").ifBlank { text("media_kind") }
     val recalled = optBoolean("recalled") || kind == "recall" || text("text").trim() in setOf("消息已撤回", "原消息已撤回")
     val seq = text("id").removePrefix("$chatId:").toLongOrNull()?.takeIf {
         !recalled && it > 0 && text("id") == "$chatId:$it"
     }
-    val preview = if (recalled) "原消息已撤回" else text("text").ifBlank {
+    val preview = if (recalled) "原消息已撤回" else if (text("text").trimStart().startsWith(FORWARD_PREFIX)) "[聊天记录]" else text("text").ifBlank {
         when (kind) {
             "image" -> "[图片]"
             "voice" -> "[语音]"
@@ -58,10 +58,11 @@ data class Message(
     val seq: Long, val senderId: Long, val name: String, val avatar: String,
     val createdMs: Long, val type: Int, val body: String, val deleted: Boolean,
     val quote: Quote? = null, val media: Media? = null,
-    val title: String = "", val titleColor: String = ""
+    val title: String = "", val titleColor: String = "",
+    val forward: ForwardBundle? = null
 ) {
     val displayText: String get() = if (deleted) "[消息已撤回]" else when (type) {
-        1, 6 -> body
+        1, 6 -> forward?.let { "[聊天记录] ${it.title}" } ?: body
         2 -> "[图片]"
         3 -> "[语音]"
         4 -> "[文件]"
@@ -129,7 +130,7 @@ class OldChatApi(internal val rpc: Rpc) {
         val id = row.optLong("chat_id").takeIf { it > 0 } ?: return@mapNotNull null
         val preview = row.text("last_preview")
         Dialog(id, row.text("title").ifBlank { id.toString() }, row.optInt("type") == 2,
-            row.avatarRef(), preview.quoteBody()?.text("text") ?: preview, row.optLong("activity_ms"),
+            row.avatarRef(), if (preview.trimStart().startsWith(FORWARD_PREFIX)) "[聊天记录]" else preview.quoteBody()?.text("text") ?: preview, row.optLong("activity_ms"),
             row.optInt("unread").coerceIn(0, 9999), row.optInt("mentions") > 0,
             row.optBoolean("pinned"), row.optBoolean("muted"), row.optInt("member_count"),
             row.optBoolean("folded"), row.optLong("top_seq"), row.optLong("peer_user_id"))
@@ -168,13 +169,19 @@ class OldChatApi(internal val rpc: Rpc) {
         return parsePage(session, chatId, result)
     }
 
-    internal fun search(session: Session, chatId: Long, keyword: String, before: Long): List<Message> {
+    internal fun search(session: Session, chatId: Long, keyword: String, before: Long, filter: Int = 0): List<Message> {
         val params = JSONObject().put("chat_id", chatId).put("keyword", keyword)
-            .put("before_seq", before).put("limit", 30).put("link_only", false)
+            .put("before_seq", before).put("limit", 30).put("link_only", filter == 2)
+        when (filter) {
+            1 -> params.put("types", JSONArray(listOf(2, 9)))
+            3 -> params.put("types", JSONArray(listOf(7, 8)))
+            4 -> params.put("types", JSONArray(listOf(4)))
+            5 -> params.put("types", JSONArray(listOf(3)))
+        }
         return parsePage(session, chatId, rpc.call("messages.search", params, session.token))
     }
 
-    private fun parsePage(session: Session, chatId: Long, result: JSONObject): List<Message> {
+    internal fun parsePage(session: Session, chatId: Long, result: JSONObject): List<Message> {
         val users = result.rows("users").associateBy { it.optLong("user_id") }
         val members = result.rows("members").associateBy { it.optLong("user_id") }
         val messages = result.rows("messages").mapNotNull { row ->
@@ -186,16 +193,18 @@ class OldChatApi(internal val rpc: Rpc) {
             val name = members[sender]?.text("group_nick").orEmpty().ifBlank { user?.name().orEmpty() }.ifBlank { if (sender == session.userId) session.name else sender.toString() }
             val time = item.optLong("created_at")
             val deleted = item.optBoolean("deleted")
-            val type = item.optInt("type", 1)
+            val type = item.messageType()
             val raw = if (deleted) "" else item.text("body")
-            val envelope = if (type == 1) raw.quoteBody() else null
+            val envelope = raw.quoteBody()
+            val text = envelope?.text("text") ?: raw
             Message(seq, sender, name, user?.avatarRef().orEmpty(),
                 if (time in 1..9999999999L) time * 1000 else time, type,
-                envelope?.text("text") ?: raw, deleted, envelope?.optJSONObject("quote")?.parseQuote(chatId),
+                text, deleted, envelope?.optJSONObject("quote")?.parseQuote(chatId),
                 if (deleted) null else item.parseMedia(type, raw),
                 members[sender]?.text("group_title").orEmpty().ifBlank { user?.text("title").orEmpty() }
                     .ifBlank { item.text("sender_title") }.ifBlank { item.text("from_title") },
-                user?.text("title_color").orEmpty().ifBlank { item.text("title_color") }.ifBlank { item.text("sender_title_color") })
+                user?.text("title_color").orEmpty().ifBlank { item.text("title_color") }.ifBlank { item.text("sender_title_color") },
+                parseForward(text))
         }.distinctBy { it.seq }.sortedByDescending { it.seq }
         session.links.retain(chatId, messages)
         return session.links.resolve(rpc, session, chatId, messages)

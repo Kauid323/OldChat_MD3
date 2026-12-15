@@ -98,7 +98,8 @@ fun ChatInputBar(
     modifier: Modifier = Modifier,
     placeholder: String = "输入消息...",
     onImageClick: (() -> Unit)? = null,
-    onStickerClick: (() -> Unit)? = null,
+    expressionAccess: com.yhchat.oldchat.api.OldAccess? = null,
+    onStickerSent: () -> Unit = {},
     onFileClick: (() -> Unit)? = null,
     onCameraClick: (() -> Unit)? = null,
     onVideoClick: (() -> Unit)? = null,
@@ -120,6 +121,9 @@ fun ChatInputBar(
     val showAddButton by rememberBooleanPreference("layout_settings", "input_show_add_button", true)
     val showMicButton by rememberBooleanPreference("layout_settings", "input_show_mic_button", true)
 
+    val showExpressionButton by rememberBooleanPreference("layout_settings", "input_show_expression_button", true)
+    var showExpressionPicker by remember(chatId) { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(showExpressionPicker) { showExpressionPicker = false }
     var showAttachMenu by remember { mutableStateOf(false) }
 
     var inputLineCount by remember { mutableStateOf(1) }
@@ -134,6 +138,7 @@ fun ChatInputBar(
     // 引用或 @ 时先退出语音模式，等 BasicTextField 挂载后再请求焦点。
     LaunchedEffect(shouldShowKeyboard, isVoiceMode) {
         if (shouldShowKeyboard) {
+            showExpressionPicker = false
             if (isVoiceMode) isVoiceMode = false
             else {
                 focusRequester?.requestFocus()
@@ -179,6 +184,13 @@ fun ChatInputBar(
     val currentText by rememberUpdatedState(text)
     val currentOnSendMessage by rememberUpdatedState(onSendMessage)
     Column {
+        AnimatedVisibility(showExpressionPicker, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            if (expressionAccess != null && chatId != null) ExpressionPicker(expressionAccess, chatId, onStickerSent, { emoji ->
+                val updated = text + emoji
+                onTextChange(updated)
+                onDraftChange?.invoke(updated)
+            }, { showExpressionPicker = false })
+        }
         // 主输入栏容器
         Column(
             modifier = modifier.fillMaxWidth()
@@ -220,6 +232,7 @@ fun ChatInputBar(
                     if (showAddButton) {
                         IconButton(
                             onClick = {
+                                showExpressionPicker = false
                                 showAttachMenu = !showAttachMenu
                                 isVoiceMode = false
                                 if (showAttachMenu) {
@@ -244,6 +257,7 @@ fun ChatInputBar(
                     if ((!basicActionsOnly || onVoiceAttachment != null) && showMicButton) {
                         IconButton(
                             onClick = {
+                                showExpressionPicker = false
                                 isVoiceMode = !isVoiceMode
                                 showAttachMenu = false
                                 if (isVoiceMode) {
@@ -410,6 +424,7 @@ fun ChatInputBar(
                                 .padding(horizontal = 8.dp, vertical = 8.dp)
                                 .pointerInput(Unit) {
                                     detectTapGestures {
+                                        showExpressionPicker = false
                                         focusRequester?.requestFocus()
                                         keyboardController?.show()
                                     }
@@ -451,6 +466,7 @@ fun ChatInputBar(
                             IconButton(
                                 onClick = {
                                     expandedEditorText = text
+                                    showExpressionPicker = false
                                     showExpandedEditor = true
                                     showAttachMenu = false
                                     isVoiceMode = false
@@ -468,6 +484,30 @@ fun ChatInputBar(
                         }
                     }
 
+                    // 表情按钮
+                    if (showExpressionButton && expressionAccess != null) {
+                        IconButton(
+                            onClick = {
+                                showExpressionPicker = !showExpressionPicker
+                                showAttachMenu = false
+                                isVoiceMode = false
+                                if (showExpressionPicker) {
+                                    keyboardController?.hide()
+                                }
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EmojiEmotions,
+                                contentDescription = "表情",
+                                tint = if (showExpressionPicker)
+                                    MaterialTheme.colorScheme.primary
+                                else
+                                    MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     // 发送按钮 - 圆形背景
                     Box(
                         modifier = Modifier
@@ -505,7 +545,6 @@ fun ChatInputBar(
             AttachmentMenu(
                 expanded = showAttachMenu,
                 onDismissRequest = { showAttachMenu = false },
-                onStickerClick = onStickerClick?.let { action -> { showAttachMenu = false; action() } },
                 onImageClick = {
                     onImageClick?.invoke()
                     showAttachMenu = false

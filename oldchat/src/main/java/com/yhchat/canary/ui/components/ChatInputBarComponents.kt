@@ -134,7 +134,6 @@ fun AttachmentMenu(
     onFileClick: (() -> Unit)?,
     onCameraClick: (() -> Unit)?,
     onVideoClick: (() -> Unit)? = null,
-    onStickerClick: (() -> Unit)? = null,
     onTextClick: (() -> Unit)? = null,
     onHtmlClick: (() -> Unit)? = null,
     onMarkdownClick: (() -> Unit)? = null,
@@ -187,7 +186,6 @@ fun AttachmentMenu(
                     ) {
                         Column {
                             AttachmentSheetRow("图片", Icons.Default.Image, onClick = { onImageClick?.invoke() })
-                            onStickerClick?.let { AttachmentSheetRow("表情包", Icons.Default.EmojiEmotions, onClick = it) }
                             AttachmentSheetRow("拍照", Icons.Default.CameraAlt, onClick = { onCameraClick?.invoke() })
                             AttachmentSheetRow("视频", Icons.Default.VideoLibrary, onClick = { onVideoClick?.invoke() })
                             AttachmentSheetRow(

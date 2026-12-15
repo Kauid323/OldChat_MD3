@@ -102,9 +102,6 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     val useProvider = viewModel.usesProvider(chatId)
-    val stickers = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) viewModel.refreshLatestMessages()
-    }
     val groupDetails = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK &&
             result.data?.getStringExtra(ChatDetailsActivity.EXTRA_GROUP_ID) == chatId
@@ -839,7 +836,9 @@ fun ChatScreen(
                                 if (msg.contentType == 1) viewModel.sendMessage(msg.content.text.orEmpty())
                             },
                             onQuoteMessageClick = { quoteMsgId ->
-                                viewModel.loadMessageByIdAndScroll(quoteMsgId, targetMsgSeq = -1L)
+                                context.startActivity(context.destination<com.yhchat.oldchat.QuoteDetailActivity>(userId)
+                                    .putExtra("chat", chatId.substringAfterLast(':').toLong()).putExtra("type", chatType)
+                                    .putExtra("seq", quoteMsgId.substringAfterLast(':').toLong()).putExtra("name", chatName))
                             },
                             isCollapsed = collapsedMessageIds.contains(message.msgId),
                             onToggleCollapse = { viewModel.toggleMessageCollapse(message.msgId) }
@@ -1026,8 +1025,8 @@ fun ChatScreen(
         // 底部输入栏
             ChatInputBar(
                 basicActionsOnly = useProvider,
-                onStickerClick = if (useProvider) ({ stickers.launch(context.destination<EmojiStoreActivity>(userId)
-                    .putExtra("chat", chatId).putExtra("name", chatName)) }) else null,
+                expressionAccess = remember(chatId, useProvider) { if (useProvider) viewModel.detailAccess(chatId) else null },
+                onStickerSent = { viewModel.refreshLatestMessages() },
                 onVoiceAttachment = if (useProvider) ({ uri -> viewModel.sendVoiceAttachment(chatId, uri) }) else null,
                 innerBlurModifier = inputInnerBlurModifier,
                 text = inputText,
@@ -1155,6 +1154,8 @@ fun ChatScreen(
                             } else resolvingPeer = true
                         },
                         showRefreshButton = showRefreshButton,
+                        onSearch = { context.startActivity(context.destination<com.yhchat.oldchat.ChatSearchActivity>(userId)
+                            .putExtra("chat", chatId.substringAfterLast(':').toLong()).putExtra("type", chatType).putExtra("name", chatName)) },
                         onBackClick = onBackClick,
                         onRefreshClick = { viewModel.refreshLatestMessages() },
                     )

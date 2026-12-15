@@ -12,10 +12,11 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.io.encoding.Base64
 
-/** Only media IDs from the authenticated message are resolved. The body is display metadata. */
+/** Resolve attached media in the receiving chat, including items inside a forward. */
 data class Media(
     val id: Long, val fileName: String, val size: Long?, val durationMs: Long,
-    val width: Int, val height: Int, val url: String? = null
+    val width: Int, val height: Int, val url: String? = null,
+    val thumbId: Long = 0, val thumbUrl: String? = null
 )
 
 enum class MediaKind(val code: Int) { IMAGE(2), VOICE(3), FILE(4), VIDEO(9) }
@@ -30,18 +31,26 @@ private fun String.safeName() = substringAfterLast('/').substringAfterLast('\\')
 
 internal fun JSONObject.parseMedia(type: Int, body: String): Media? {
     if (type !in setOf(2, 3, 4, 9)) return null
-    val id = optLong("media_id").takeIf { it > 0 } ?: return null
     val extra = optJSONObject("ext")?.optJSONObject("extra") ?: optJSONObject("extra")
     val parsed = if (body.trimStart().startsWith('{')) runCatching { JSONObject(body) }.getOrNull() else null
     val meta = parsed?.optJSONObject("video") ?: parsed
+    val video = if (type == 9) meta else null
+    val original = text("media_url").ifBlank { text("video_url") }.ifBlank { video?.text("video_url").orEmpty() }
+        .ifBlank { video?.text("media_url").orEmpty() }
+    val thumb = text("thumb_url").ifBlank { video?.text("thumb_url").orEmpty() }
+    val id = listOf(optLong("media_id"), video?.optLong("media_id") ?: 0L, original.avatarKey()?.id ?: 0L).firstOrNull { it > 0 } ?: 0L
+    val direct = original.avatarUrl().takeIf { it.isNotBlank() }
+    if (id == 0L && direct == null) return null
+    val thumbId = listOf(optLong("thumb_media_id"), video?.optLong("thumb_media_id") ?: 0L,
+        thumb.avatarKey()?.takeIf { it.kind == "orig" }?.id ?: 0L).firstOrNull { it > 0 } ?: 0L
     val name = meta?.optString("file_name").orEmpty().ifBlank { meta?.optString("name").orEmpty() }
         .ifBlank { body.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("文件:") || it.startsWith("文件：") }?.drop(3).orEmpty() }
     val size = meta?.optLong("size_bytes", meta.optLong("size"))?.takeIf { it > 0 }
-    val duration = extra?.optLong("duration_ms")?.takeIf { it > 0 } ?: meta?.optLong("duration_ms") ?: 0L
+    val duration = extra?.optLong("duration_ms")?.takeIf { it > 0 } ?: meta?.optLong("duration_ms")?.takeIf { it > 0 } ?: optLong("duration_ms")
     fun dimension(key: String, fallback: String) = (extra?.optInt(key)?.takeIf { it > 0 }
-        ?: meta?.optInt(fallback) ?: 0).takeIf { it in 1..20000 } ?: 0
+        ?: meta?.optInt(fallback, meta.optInt(key)) ?: 0).takeIf { it in 1..20000 } ?: 0
     return Media(id, name.safeName(), size, duration.coerceIn(0L, Int.MAX_VALUE.toLong()),
-        dimension("w", "width"), dimension("h", "height"))
+        dimension("w", "width"), dimension("h", "height"), direct, thumbId, thumb.avatarUrl().takeIf { it.isNotBlank() })
 }
 
 internal data class MediaKey(val chat: Long, val id: Long, val kind: String = "orig") {
@@ -89,7 +98,7 @@ internal class MediaLinks {
         for (row in rows) {
             val key = chat to row.seq
             if (row.media == null || row.deleted) attachments.remove(key)
-            else attachments[key] = row.copy(body = "", quote = null)
+            else attachments[key] = row.copy(body = "", forward = null)
         }
         while (attachments.size > 1024) attachments.remove(attachments.keys.first())
     }
@@ -99,11 +108,21 @@ internal class MediaLinks {
     }
 
     fun resolve(rpc: Rpc, account: Session, chat: Long, rows: List<Message>): List<Message> {
-        val keys = rows.mapNotNull { it.media?.let { media -> MediaKey(chat, media.id) } }
+        fun thumbnail(row: Message, media: Media): MediaKey? = when {
+            row.type != 9 -> null
+            media.thumbId > 0 -> MediaKey(chat, media.thumbId)
+            media.thumbUrl == null && media.id > 0 -> MediaKey(chat, media.id, "thumb")
+            else -> null
+        }
+        val keys = rows.flatMap { row ->
+            val media = row.media ?: return@flatMap emptyList()
+            listOfNotNull(if (media.id > 0) MediaKey(chat, media.id) else null, thumbnail(row, media))
+        }
         val links = fetch(rpc, account, keys)
         return rows.map { row ->
             val media = row.media ?: return@map row
-            row.copy(media = media.copy(url = links[MediaKey(chat, media.id)]))
+            row.copy(media = media.copy(url = links[MediaKey(chat, media.id)] ?: media.url,
+                thumbUrl = thumbnail(row, media)?.let { links[it] } ?: media.thumbUrl))
         }
     }
 

@@ -373,7 +373,8 @@ internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avat
         type == 2 -> MessageContent(imageUrl = url, width = attachment.width.toLong(), height = attachment.height.toLong())
         type == 3 -> MessageContent(audioUrl = url, audioTime = (attachment.durationMs + 999L) / 1000L)
         type == 4 -> MessageContent(fileUrl = url, fileName = attachment.fileName, fileSize = attachment.size)
-        type == 9 -> MessageContent(videoUrl = url, audioTime = attachment.durationMs)
+        type == 9 -> MessageContent(videoUrl = url, audioTime = attachment.durationMs, videoThumb = attachment.thumbUrl,
+            width = attachment.width.toLong(), height = attachment.height.toLong(), fileName = attachment.fileName)
         else -> MessageContent(text = displayText)
     }
     val displayType = when {
@@ -390,5 +391,5 @@ internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avat
             }),
         direction = if (senderId == self) "right" else "left", sendTime = createdMs,
         msgDeleteTime = if (deleted) 0L else null, quoteMsgId = quote?.seq?.let { "$chat:$it" },
-        contentType = displayType, content = content)
+        contentType = displayType, content = content.copy(quoteMsgText = preview, forward = forward))
 }

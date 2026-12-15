@@ -85,6 +85,8 @@ data class MessageContent(
     val expressionId: String? = null,
     val fileSize: Long? = null,
     val videoUrl: String? = null,
+    val videoThumb: String? = null,
+    val forward: com.yhchat.oldchat.api.ForwardBundle? = null,
     val audioUrl: String? = null,
     val audioTime: Long? = null,
     val stickerItemId: Long? = null,

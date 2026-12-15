@@ -2,8 +2,6 @@ package com.yhchat.canary.ui.chat.ChatComponents
 
 import android.content.ActivityNotFoundException
 import android.net.Uri
-import android.widget.MediaController
-import android.widget.VideoView
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -219,73 +217,6 @@ internal fun AudioMessageView(
                 }
             }
             Text(formatAudioDuration(duration), color = textColor, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun VideoMessageView(
-    videoUrl: String, durationMs: Long, textColor: Color, onLongClick: () -> Unit,
-    onError: (String) -> Unit, modifier: Modifier = Modifier
-) {
-    var showPlayer by remember(videoUrl) { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
-        modifier = modifier.clip(shape).combinedClickable(
-            onClick = { VoicePlayback.stopActive(); showPlayer = true }, onLongClick = onLongClick
-        ),
-        shape = shape, color = textColor.copy(alpha = 0.1f)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.size(60.dp).background(textColor.copy(alpha = 0.2f), RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.PlayArrow, "播放视频", Modifier.size(36.dp), tint = textColor)
-            }
-            Column(Modifier.weight(1f)) {
-                Text("视频消息", color = textColor, style = MaterialTheme.typography.bodyLarge)
-                Text(if (durationMs > 0L) formatAudioDuration((durationMs + 999) / 1000) else "点击播放",
-                    color = textColor.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-    if (showPlayer) {
-        Dialog(onDismissRequest = { showPlayer = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            var loading by remember { mutableStateOf(true) }
-            var local by remember(videoUrl) { mutableStateOf<Uri?>(null) }
-            LaunchedEffect(videoUrl) {
-                try {
-                    val resources = MediaCache.current()
-                    val file = withContext(Dispatchers.IO) { resources.load(videoUrl).file }
-                    if (resources === MediaCache.active) local = Uri.fromFile(file) else showPlayer = false
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { showPlayer = false; onError("视频下载失败，请稍后重试") }
-            }
-            LifecycleStartEffect(Unit) { onStopOrDispose { showPlayer = false } }
-            Box(Modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
-                if (local != null) AndroidView(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                    factory = { context ->
-                        VideoView(context).apply {
-                            setMediaController(MediaController(context))
-                            setOnPreparedListener { loading = false; start() }
-                            setOnErrorListener { _, _, _ ->
-                                showPlayer = false
-                                onError("视频播放失败，请稍后重试")
-                                true
-                            }
-                            setVideoURI(local)
-                        }
-                    },
-                    onReset = null,
-                    onRelease = { it.stopPlayback() }
-                )
-                if (loading) CircularProgressIndicator(color = Color.White)
-                IconButton(onClick = { showPlayer = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-                    Icon(Icons.Default.Close, "关闭视频", tint = Color.White)
-                }
-            }
         }
     }
 }

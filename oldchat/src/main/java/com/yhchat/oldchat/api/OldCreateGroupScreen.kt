@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -75,21 +77,33 @@ fun OldCreateGroupScreen(
         Toast.makeText(context, "群聊创建成功！", Toast.LENGTH_SHORT).show()
         onBack()
     }
-    Scaffold(topBar = {
-        TopAppBar(title = { Text("创建旧聊群聊") }, navigationIcon = {
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), containerColor = MaterialTheme.colorScheme.surfaceContainer, topBar = {
+        LargeTopAppBar(title = { Text("创建群聊") }, scrollBehavior = scroll,
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
         })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = enabled,
-                label = { Text("群聊名称 *") }, singleLine = true)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("允许公开搜索此群")
-                Switch(checked = discoverable, onCheckedChange = { discoverable = it }, enabled = enabled)
+            Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Icon(Icons.Default.Groups, null, Modifier.padding(18.dp).size(44.dp))
+                    }
+                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                        shape = MaterialTheme.shapes.large, label = { Text("群聊名称") }, singleLine = true)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("允许公开搜索", style = MaterialTheme.typography.titleMedium)
+                            Text("其他人可在群发现中找到这个群", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = discoverable, onCheckedChange = { discoverable = it }, enabled = enabled)
+                    }
+                }
             }
-            Button({ model.create(account, name, discoverable) }, Modifier.fillMaxWidth(), enabled = enabled && name.isNotBlank()) {
+            Button({ model.create(account, name, discoverable) }, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled && name.isNotBlank()) {
                 if (state.loading) CircularProgressIndicator(Modifier.size(24.dp)) else Text("创建群聊")
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

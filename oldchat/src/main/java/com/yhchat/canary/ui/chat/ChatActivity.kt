@@ -280,6 +280,7 @@ class ChatActivity : ComponentActivity() {
             targetMsgSeq: Long? = null
         ) {
             val intent = Intent(context, ChatActivity::class.java).apply {
+                putExtra("userId", chatId.substringBeforeLast(':'))
                 putExtra("chatId", chatId)
                 putExtra("chatType", chatType)
                 putExtra("chatName", chatName)

@@ -90,64 +90,47 @@ private fun Login(provider: ChatProvider) {
     }
 }
 
-private sealed interface Route : java.io.Serializable {
-    data object Create : Route
-}
-
 @Composable
 private fun Home(provider: ChatProvider, account: String) {
-    val stack = rememberSaveable(account, saver = androidx.compose.runtime.saveable.listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<Route>, Route>(
-        save = { it.toList() }, restore = { it.toMutableStateList() }
-    )) { mutableStateListOf<Route>() }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    val route = stack.lastOrNull()
-    val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+    var tab by rememberSaveable(account) { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val profile: (Long) -> Unit = { if (it > 0) context.startActivity(context.destination<UserDetailActivity>(account).putExtra("peer", it)) }
     val open: (String, Int, String, String?) -> Unit = { id, type, name, avatar ->
         ChatActivity.start(context, account, id, type, name, avatar)
     }
     var miniApp by remember(account) { mutableStateOf<com.yhchat.oldchat.miniapp.MiniPackage?>(null) }
-    BackHandler(route == null && tab != 0) { tab = 0 }
-    BackHandler(route != null, back)
-    key(route) {
-        when (route) {
-            Route.Create -> OldCreateGroupScreen(account, onBack = { if (stack.lastOrNull() == Route.Create) back() },
-                onOpenChat = { id, name -> back(); open(id, 2, name, null) },
-                model = androidx.lifecycle.viewmodel.compose.viewModel(key = "create:$account:${remember { java.util.UUID.randomUUID() }}"))
-            null -> Box(Modifier.fillMaxSize()) {
-                val navigationState = rememberScrollAwareNavigationState()
-                val scrollConnection = remember(navigationState) { navigationState.nestedScrollConnection() }
-                LaunchedEffect(tab, miniApp) { navigationState.show() }
-                val tabs = remember { listOf("消息" to Icons.Default.Chat, "联系人" to Icons.Default.People,
-                    "朋友圈" to Icons.Default.Public, "小程序" to Icons.Default.Apps, "我的" to Icons.Default.Person)
-                    .mapIndexed { index, (title, icon) -> NavigationItem(index.toString(), title, icon) }
-                }
-                        val bottomPadding by animateDpAsState(
-                            targetValue = if (navigationState.isVisible && miniApp == null) 80.dp else 0.dp,
-                            animationSpec = tween(
-                                durationMillis = 400,
-                                easing = LinearOutSlowInEasing
-                            ),
-                            label = "contentBottomPadding"
-                        )
-                val content = if (miniApp == null) Modifier.nestedScroll(scrollConnection).padding(bottom = bottomPadding)
-                    else Modifier.safeDrawingPadding()
-                Box(Modifier.fillMaxSize().then(content)) {
-                    when (tab) {
-                        0, 1 -> key(tab) { Directory(provider, account, tab == 1, open, profile, { stack.add(Route.Create) }) }
-                        2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
-                            profile, { urls, index, close -> ImageViewer(urls, index, close) })
-                        3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, miniApp, { miniApp = it }) { tab = 0 }
-                        else -> Account(provider, account, profile) { context.startActivity(context.destination<CourtActivity>(account)) }
-                    }
-                }
-                if (miniApp == null) AnimatedBottomNavigationBar(
-                    currentScreen = tab.toString(), visibleItems = tabs, onScreenChange = { tab = it.toInt() },
-                    modifier = Modifier.align(Alignment.BottomCenter), isVisible = navigationState.isVisible
+    BackHandler(tab != 0 && miniApp == null) { tab = 0 }
+    Box(Modifier.fillMaxSize()) {
+        val navigationState = rememberScrollAwareNavigationState()
+        val scrollConnection = remember(navigationState) { navigationState.nestedScrollConnection() }
+        LaunchedEffect(tab, miniApp) { navigationState.show() }
+        val tabs = remember { listOf("消息" to Icons.Default.Chat, "联系人" to Icons.Default.People,
+            "朋友圈" to Icons.Default.Public, "小程序" to Icons.Default.Apps, "我的" to Icons.Default.Person)
+            .mapIndexed { index, (title, icon) -> NavigationItem(index.toString(), title, icon) }
+        }
+                val bottomPadding by animateDpAsState(
+                    targetValue = if (navigationState.isVisible && miniApp == null) 80.dp else 0.dp,
+                    animationSpec = tween(
+                        durationMillis = 400,
+                        easing = LinearOutSlowInEasing
+                    ),
+                    label = "contentBottomPadding"
                 )
+        val content = if (miniApp == null) Modifier.nestedScroll(scrollConnection).padding(bottom = bottomPadding)
+            else Modifier.safeDrawingPadding()
+        Box(Modifier.fillMaxSize().then(content)) {
+            when (tab) {
+                0, 1 -> key(tab) { Directory(provider, account, tab == 1, open, profile, { context.startActivity(context.destination<CreateGroupActivity>(account)) }) }
+                2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
+                    profile, { urls, index, close -> ImageViewer(urls, index, close) })
+                3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, miniApp, { miniApp = it }) { tab = 0 }
+                else -> Account(provider, account, profile) { context.startActivity(context.destination<CourtActivity>(account)) }
             }
         }
+        if (miniApp == null) AnimatedBottomNavigationBar(
+            currentScreen = tab.toString(), visibleItems = tabs, onScreenChange = { tab = it.toInt() },
+            modifier = Modifier.align(Alignment.BottomCenter), isVisible = navigationState.isVisible
+        )
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -59,6 +60,7 @@ fun ChatTopAppBar(
     showRefreshButton: Boolean,
     onBackClick: () -> Unit,
     onRefreshClick: () -> Unit,
+    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     onProviderDetails: () -> Unit
 ) {
@@ -124,6 +126,7 @@ fun ChatTopAppBar(
 
             }
 
+            IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "搜索聊天记录") }
             if (showRefreshButton) {
                 IconButton(onClick = onRefreshClick) {
                     Icon(

@@ -1,6 +1,11 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.yhchat.oldchat
 
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import com.yhchat.canary.ui.components.rememberIntPreference
+import com.yhchat.canary.ui.chat.ChatComponents.SwipeToQuoteDirection
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -38,8 +43,8 @@ class SettingsActivity : AccountActivity() {
 private data class Section(val title: String, val summary: String, val icon: ImageVector)
 private val categories = listOf(
     Section("外观", "主题、动态取色、字体与组件大小", Icons.Default.Palette),
-    Section("聊天与交互", "动画、消息长按菜单与滑动引用", Icons.Default.Forum),
-    Section("界面布局", "导航栏、聊天顶栏、输入栏和群成员标识", Icons.Default.Tune),
+    Section("聊天与交互", "动画、消息长按菜单、左右滑动引用与消息滑动方向", Icons.Default.Forum),
+    Section("界面布局", "导航栏、聊天顶栏、输入栏、表情与群成员标识", Icons.Default.Tune),
     Section("网络与通知", "省流量模式、系统通知权限", Icons.Default.Notifications),
     Section("关于", "应用版本与系统应用信息", Icons.Default.Info)
 )
@@ -99,6 +104,7 @@ private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open:
                     { Preference("chat_settings", "enable_chat_context_menu", Icons.Default.Menu, "聊天消息下拉菜单", "长按消息时显示操作菜单") },
                     { Preference("chat_settings", "show_all_message_menu_items", Icons.Default.UnfoldMore, "展开所有菜单项", "直接显示更多消息操作", false) },
                     { Preference("chat_settings", "enable_swipe_to_quote", Icons.Default.Reply, "滑动引用", "在消息气泡上滑动即可引用") },
+                    { SwipeDirection() },
                     { Preference("chat_settings", "auto_collapse_long_messages", Icons.Default.UnfoldLess, "长文自动折叠", "收起较长的消息，点按后展开") }
                 ))
             }
@@ -111,6 +117,8 @@ private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open:
                 )) }
                 item { SettingsGroup("输入栏", listOf(
                     { Preference("layout_settings", "input_show_add_button", Icons.Default.AddCircle, "显示加号", "打开图片和附件面板") },
+                    { Preference("layout_settings", "input_show_expression_button", Icons.Default.EmojiEmotions, "显示表情按钮", "在输入栏显示表情选择器") },
+                    { Preference("display_settings", "auto_dismiss_expression_picker", Icons.Default.KeyboardHide, "选中表情后收起", "关闭后可连续选择表情") },
                     { Preference("layout_settings", "input_show_mic_button", Icons.Default.Mic, "显示麦克风", "录制并发送语音消息") }
                 )) }
                 item { SettingsGroup("群成员标识", listOf(
@@ -388,5 +396,54 @@ private fun GlobalScaleSettingItem(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SwipeDirection() {
+    val chatPrefs = rememberSharedPreferences("chat_settings")
+    val value by rememberIntPreference("chat_settings", "swipe_to_quote_direction", SwipeToQuoteDirection.BOTH.preferenceValue)
+    val swipeToQuoteDirection = SwipeToQuoteDirection.fromPreference(value)
+    var showSwipeToQuoteDirectionDialog by rememberSaveable { mutableStateOf(false) }
+    SettingsItemCell(Icons.Default.SwapHoriz, "消息滑动方向", swipeToQuoteDirection.label, { showSwipeToQuoteDirectionDialog = true })
+    if (showSwipeToQuoteDirectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showSwipeToQuoteDirectionDialog = false },
+            title = { Text("消息滑动方向") },
+            text = {
+                Column(Modifier.selectableGroup()) {
+                    SwipeToQuoteDirection.entries.forEach { direction ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = swipeToQuoteDirection == direction,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        chatPrefs.edit()
+                                            .putInt("swipe_to_quote_direction", direction.preferenceValue)
+                                            .apply()
+                                        showSwipeToQuoteDirectionDialog = false
+                                    }
+                                )
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = swipeToQuoteDirection == direction,
+                                onClick = null
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(direction.label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSwipeToQuoteDirectionDialog = false }) {
+                    Text("关闭")
+                }
+            }
+        )
     }
 }

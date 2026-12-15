@@ -43,62 +43,6 @@ fun ResolveChatPeer(access: OldAccess, chat: Long, close: () -> Unit, openUser: 
 }
 
 @Composable
-fun OldChatHistory(access: OldAccess, chat: Long, back: () -> Unit, showHeader: Boolean = true, messageContent: @Composable (Message) -> Unit) {
-    var input by rememberSaveable { mutableStateOf("") }
-    var query by rememberSaveable { mutableStateOf("") }
-    var before by remember { mutableLongStateOf(0L) }
-    var generation by remember { mutableIntStateOf(0) }
-    var rows by remember { mutableStateOf(emptyList<Message>()) }
-    var more by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(true) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    val formatter = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(chat, generation) {
-        busy = true
-        failure = null
-        try {
-            val page = access.run { api, session ->
-                val result = if (query.isBlank()) api.history(session, chat, before) else api.search(session, chat, query, before)
-                val avatars = api.avatars(session, result.map { it.avatar })
-                result.map { it.copy(avatar = avatars[it.avatar].orEmpty()) }
-            }
-            val next = page.filter { before == 0L || it.seq < before }
-            rows = if (before == 0L) next else rows + next
-            more = page.size >= OldChatApi.PAGE_SIZE && next.isNotEmpty()
-            if (before == 0L && rows.isNotEmpty()) list.scrollToItem(0)
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { failure = e.message ?: "获取聊天记录失败" }
-        finally { busy = false }
-    }
-    Column(Modifier.fillMaxSize().padding(16.dp).imePadding()) {
-        if (showHeader) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text("返回") }
-            Text("聊天记录", style = MaterialTheme.typography.titleLarge)
-        }
-        Row {
-            OutlinedTextField(input, { input = it }, Modifier.weight(1f), singleLine = true, label = { Text("搜索聊天记录") })
-            TextButton(onClick = { query = input.trim(); before = 0; rows = emptyList(); generation++ }) { Text("搜索") }
-        }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(state = list) {
-            items(rows, key = { it.seq }) { row ->
-                Text(formatter.format(Date(row.createdMs)), style = MaterialTheme.typography.labelSmall)
-                messageContent(row)
-                HorizontalDivider()
-            }
-            if (!busy) item {
-                when {
-                    failure != null -> { Text(failure.orEmpty()); TextButton({ generation++ }) { Text("重试") } }
-                    rows.isEmpty() -> Text("没有找到消息")
-                    more -> TextButton({ before = rows.last().seq; generation++ }) { Text("加载更早的消息") }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun TitleLabel(title: String, raw: String) {
     if (title.isBlank()) return
     val color = remember(raw) { raw.removePrefix("#").takeIf { it.length == 6 }?.toIntOrNull(16)?.let { Color(it or 0xff000000.toInt()) } }

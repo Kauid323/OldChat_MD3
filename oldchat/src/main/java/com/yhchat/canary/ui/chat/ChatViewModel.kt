@@ -432,6 +432,7 @@ class ChatViewModel @Inject constructor(
     private fun autoCollapse(messages: List<ChatMessage>) {
         if (!chatPrefs.getBoolean("auto_collapse_long_messages", true)) return
         for (message in messages) {
+            if (message.content.forward != null) continue
             val threshold = when (message.contentType) {
                 1, 3 -> 800
                 8 -> 1500
