@@ -1,6 +1,9 @@
 package com.yhchat.canary.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animate
@@ -18,9 +21,7 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import android.content.Context
 import android.content.Intent
-import android.media.MediaScannerConnection
 import android.net.Uri
-import android.os.Environment
 import android.widget.Toast
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -144,6 +145,15 @@ fun ImageViewer(
     }
     if (sanitizedUrls.isEmpty()) return
     val context = LocalContext.current
+    var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val url = pendingExport
+        pendingExport = null
+        val uri = result.data?.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && url != null && uri != null) {
+            downloadImageToGallery(context.applicationContext, url, uri)
+        }
+    }
     val scope = rememberCoroutineScope()
     val latestDismiss by rememberUpdatedState(onDismiss)
     val openingIndex = remember(imageUrls, initialIndex) {
@@ -350,7 +360,25 @@ fun ImageViewer(
                             val pageKey = currentKey
                             refreshKeys[pageKey] = (refreshKeys[pageKey] ?: 0) + 1
                         }
-                        ViewerAction(Icons.Default.Download, "保存") { downloadImageToGallery(context, currentImageUrl) }
+                        ViewerAction(Icons.Default.Download, "保存") {
+                            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                                downloadImageToGallery(context.applicationContext, currentImageUrl)
+                            } else {
+                                val ext = Uri.parse(currentImageUrl).lastPathSegment?.substringAfterLast('.', "")
+                                    ?.lowercase()?.takeIf(::looksLikeImageExtension) ?: "jpg"
+                                pendingExport = currentImageUrl
+                                try {
+                                    export.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                        addCategory(Intent.CATEGORY_OPENABLE)
+                                        type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "image/jpeg"
+                                        putExtra(Intent.EXTRA_TITLE, "image_${System.currentTimeMillis()}.$ext")
+                                    })
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    pendingExport = null
+                                    Toast.makeText(context, "系统文件选择器不可用", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                         ViewerAction(Icons.Default.Share, "分享") { shareImage(context, currentImageUrl) }
                         ViewerAction(Icons.Default.ContentCopy, "复制链接") {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -941,15 +969,18 @@ private fun looksLikeImageExtension(extension: String): Boolean {
     }
 }
 
-private fun downloadImageToGallery(context: Context, imageUrl: String) {
+private fun downloadImageToGallery(context: Context, imageUrl: String, destination: Uri? = null) {
     CoroutineScope(Dispatchers.IO).launch {
         try {
-            if (android.os.Build.VERSION.SDK_INT >= 29) {
-                val resolver = context.contentResolver
-                val store = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                URL(imageUrl).openConnection().apply { connectTimeout = 15000; readTimeout = 30000 }.getInputStream().use { stream ->
-                    val input = stream.buffered()
+            val resolver = context.contentResolver
+            val connection = URL(imageUrl).openConnection().apply { connectTimeout = 15000; readTimeout = 30000 }
+            connection.getInputStream().buffered().use { input ->
+                if (destination != null) {
+                    checkNotNull(resolver.openOutputStream(destination)).use { output -> check(input.copyTo(output) > 0) }
+                } else {
+                    val store = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                     val mime = java.net.URLConnection.guessContentTypeFromStream(input)?.takeIf { it.startsWith("image/") }
+                        ?: connection.contentType?.substringBefore(';')?.takeIf { it.startsWith("image/") }
                         ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(imageUrl.substringBefore('?').substringAfterLast('.').lowercase())?.takeIf { it.startsWith("image/") }
                         ?: "image/jpeg"
                     val values = android.content.ContentValues().apply {
@@ -969,57 +1000,9 @@ private fun downloadImageToGallery(context: Context, imageUrl: String) {
                         throw e
                     }
                 }
-                withContext(Dispatchers.Main) { Toast.makeText(context, "图片已保存到相册", Toast.LENGTH_SHORT).show() }
-                return@launch
             }
-            val picturesDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                "旧聊"
-            )
-            if (!picturesDir.exists()) {
-                picturesDir.mkdirs()
-            }
-            val url = URL(imageUrl)
-            val connection = url.openConnection() as java.net.HttpURLConnection
-            connection.instanceFollowRedirects = true
-            if (imageUrl.contains(".jwznb.com")) {
-                connection.setRequestProperty("Referer", "https://myapp.jwznb.com")
-                connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")
-            }
-            connection.connect()
-
-            val contentType = connection.contentType ?: "image/*"
-            val extFromType = extensionForContentType(contentType)
-            val rawName = imageUrl.substringAfterLast("/", "")
-                .substringBefore("?")
-                .substringBefore("#")
-            val rawExt = rawName.substringAfterLast('.', "").trim()
-            val finalExt = if (rawExt.isNotBlank() && looksLikeImageExtension(rawExt)) {
-                if (rawExt.equals("jpeg", ignoreCase = true)) "jpg" else rawExt.lowercase()
-            } else {
-                extFromType
-            }
-            val baseName = rawName.substringBeforeLast('.', "").takeIf { it.isNotBlank() }
-                ?: "image_${System.currentTimeMillis()}"
-            val fileName = "$baseName.$finalExt"
-
-            var targetFile = File(picturesDir, fileName)
-            var counter = 1
-            while (targetFile.exists()) {
-                targetFile = File(picturesDir, "${baseName}_$counter.$finalExt")
-                counter++
-            }
-
-            connection.inputStream.use { input ->
-                FileOutputStream(targetFile).use { output ->
-                    input.copyTo(output)
-                }
-            }
-
-            MediaScannerConnection.scanFile(context, arrayOf(targetFile.absolutePath), arrayOf(contentType), null)
-
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "图片已保存到相册", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (destination == null) "图片已保存到相册" else "图片已保存", Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
             withContext(Dispatchers.Main) {
