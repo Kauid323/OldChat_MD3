@@ -48,6 +48,18 @@ class RecordsTest {
         assertNull(parseForward(FORWARD_PREFIX + "{"))
     }
 
+    @Test fun deletedSourceCannotLeaveQuoteOrThumbnail() {
+        val original = JSONObject().put("src", "2:6").put("deleted", true).put("body", "removed")
+        val reply = JSONObject().put("src", "2:7").put("body", JSONObject().put("text", "reply")
+            .put("quote", JSONObject().put("id", "2:6").put("type", "image").put("media_id", 3).put("text", "removed")))
+        val body = FORWARD_PREFIX + JSONObject().put("items", JSONArray().put(original).put(reply))
+        val last = parseForward(body)!!.lines.last()
+        assertEquals(0L, last.quoteMedia)
+        assertEquals("", last.quoteSource)
+        assertEquals("原消息已撤回", last.message.quote!!.text)
+        assertEquals("[聊天记录不完整]", last.message.copy(body = FORWARD_PREFIX + "{").displayText)
+    }
+
     @Test fun searchResolvesSeparateVideoAndCoverInReceivingChat() {
         val api = OldChatApi { method, params, _ ->
             assertEquals(30L, params.getLong("chat_id"))

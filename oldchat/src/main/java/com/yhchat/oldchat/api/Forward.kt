@@ -36,9 +36,14 @@ internal fun parseForward(body: String, depth: Int = 0): ForwardBundle? {
             if (time in 1..9999999999L) time * 1000 else time, type, text, deleted,
             quote?.parseQuote(source.substringBefore(':').toLongOrNull() ?: 0L),
             if (deleted) null else row.parseMedia(type, original), forward = parseForward(text, depth + 1))
-        val active = quote != null && !quote.optBoolean("recalled") && quote.text("type") != "recall"
-        ForwardLine(source, message, if (active) quote!!.text("id") else "", if (active) quote!!.optLong("media_id") else 0L)
+        val active = quote?.takeUnless { message.quote?.text == "原消息已撤回" }
+        ForwardLine(source, message, active?.text("id").orEmpty(), active?.optLong("media_id") ?: 0L)
     }
     if (lines.isEmpty()) return null
-    return ForwardBundle(record.text("title").trim().ifBlank { "聊天记录" }, lines)
+    val revoked = lines.filter { it.message.deleted && it.source.isNotBlank() }.mapTo(hashSetOf()) { it.source }
+    val visible = if (revoked.isEmpty()) lines else lines.map { line ->
+        if (line.quoteSource !in revoked) line else line.copy(quoteSource = "", quoteMedia = 0L,
+            message = line.message.copy(quote = line.message.quote?.copy(seq = null, text = "原消息已撤回")))
+    }
+    return ForwardBundle(record.text("title").trim().ifBlank { "聊天记录" }, visible)
 }

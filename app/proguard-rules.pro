@@ -3,5 +3,6 @@
 -keep class lua { *; }
 -keep class luac { *; }
 -keep class luajc { *; }
+-keep class luajc$* { *; }
 -dontwarn javax.script.**
 -dontwarn org.apache.bcel.**

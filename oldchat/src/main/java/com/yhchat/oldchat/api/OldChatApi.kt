@@ -62,7 +62,8 @@ data class Message(
     val forward: ForwardBundle? = null
 ) {
     val displayText: String get() = if (deleted) "[消息已撤回]" else when (type) {
-        1, 6 -> forward?.let { "[聊天记录] ${it.title}" } ?: body
+        1, 6 -> forward?.let { "[聊天记录] ${it.title}" }
+            ?: if (body.trimStart().startsWith(FORWARD_PREFIX)) "[聊天记录不完整]" else body
         2 -> "[图片]"
         3 -> "[语音]"
         4 -> "[文件]"

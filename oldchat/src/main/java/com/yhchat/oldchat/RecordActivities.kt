@@ -78,7 +78,8 @@ private fun AccountActivity.Records(owner: String, search: Boolean, forwarded: B
     val name = intent.getStringExtra("name").orEmpty()
     val key = "$owner:$chat"
     val access = remember(key) { provider.access(key) }
-    val path = intent.getIntArrayExtra("path") ?: intArrayOf()
+    val path = remember { intent.getIntArrayExtra("path") ?: intArrayOf() }
+    val recordKey = remember(key, seq, path) { "$key:$seq:forward:${path.joinToString(".")}" }
     var title by remember { mutableStateOf(if (search) "搜索聊天记录" else if (forwarded) "聊天记录" else "引用消息") }
     var input by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -154,7 +155,11 @@ private fun AccountActivity.Records(owner: String, search: Boolean, forwarded: B
             LazyColumn(state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 itemsIndexed(rows, key = { _, record -> record.row.seq }) { index, record ->
                     val row = record.row
-                    val model = remember(record) { row.toChatMessage(key, type, owner.substringAfter(':').toLong()) }
+                    val model = remember(record, recordKey) {
+                        val model = row.toChatMessage(key, type, owner.substringAfter(':').toLong())
+                        if (!forwarded) model else model.copy(msgId = "$recordKey:$index", quoteMsgId = record.target?.toString(),
+                            content = model.content.copy(quoteImageUrl = record.quoteImage))
+                    }
                     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             AsyncImage(row.avatar, null, Modifier.size(40.dp).clip(CircleShape).clickable(enabled = row.senderId > 0) {
@@ -163,7 +168,7 @@ private fun AccountActivity.Records(owner: String, search: Boolean, forwarded: B
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(row.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                                 if (row.createdMs > 0) Text(format.format(Date(row.createdMs)), style = MaterialTheme.typography.labelSmall)
-                                MessageContentView(if (forwarded) model.copy(quoteMsgId = record.target?.toString(), content = model.content.copy(quoteImageUrl = record.quoteImage)) else model,
+                                MessageContentView(model,
                                     isMyMessage = false, onImageClick = { image = it }, onError = { Toast.makeText(this@Records, it, Toast.LENGTH_SHORT).show() },
                                     onQuoteMessageClick = { id ->
                                         if (forwarded) record.target?.let { scope.launch { list.animateScrollToItem(it) } }
