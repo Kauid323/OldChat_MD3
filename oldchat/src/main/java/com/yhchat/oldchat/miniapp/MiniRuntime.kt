@@ -7,7 +7,6 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.runtime.*
 import org.luaj.vm2.*
-import org.luaj.vm2.compiler.LuaC
 import org.luaj.vm2.lib.*
 import java.io.File
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -49,7 +48,7 @@ private fun LuaValue.scalar(): Any? = when (type()) {
     else -> null
 }
 
-internal class MiniRuntime(private val context: Context, private val pkg: MiniPackage, private val exit: () -> Unit) {
+internal class MiniRuntime(private val context: Context, private val pkg: MiniPackage, private val hideKeyboard: () -> Unit, private val exit: () -> Unit) {
     var page by mutableStateOf<MiniNode?>(null); private set
     var errorText by mutableStateOf<String?>(null); private set
     var prompt by mutableStateOf<MiniPrompt?>(null); private set
@@ -63,15 +62,21 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
     @Volatile private var closed = false
     private var cleaning = false
     private val globals = Globals()
+    private val network = MiniNetwork(::enqueue)
     private val metrics = context.resources.displayMetrics
 
     private fun runScript(task: () -> Unit) {
         if (closed && !cleaning) return
         deadline = SystemClock.uptimeMillis() + 4000
-        try { task() } catch (e: Exception) {
-            if (!closed) errorText = e.message?.take(1200) ?: "小程序运行出错"
-        } catch (_: StackOverflowError) { errorText = "小程序调用层级过深" }
-          catch (_: ScriptStopped) { if (!closed) errorText = "小程序运行超时" }
+        try { task() } catch (e: Throwable) {
+            if (e is ThreadDeath || (e is VirtualMachineError && e !is StackOverflowError)) throw e
+            val message = when (e) {
+                is StackOverflowError -> "小程序调用层级过深"
+                is ScriptStopped -> "小程序运行超时"
+                else -> e.message?.take(1200) ?: e.javaClass.simpleName
+            }
+            main.post { if (!closed) errorText = message }
+        }
     }
     private class ScriptStopped : Error()
     @Synchronized private fun enqueue(task: () -> Unit) {
@@ -81,6 +86,7 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
     @Synchronized fun dispose() {
         if (closed) return
         closed = true
+        network.close()
         prompt = null
         worker.queue.clear()
         worker.execute {
@@ -98,23 +104,17 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
     }
     private fun script(path: String): LuaValue {
         require(!path.startsWith("data/") && path.endsWith(".lua"))
-        return asset(path).inputStream().use { globals.load(it, "@$path", "t", globals) }
+        return asset(path).readBytes().inputStream().use { globals.load(it, "@$path", "t", globals) }
     }
     fun start() = enqueue {
-        globals.load(BaseLib()); globals.load(PackageLib()); globals.load(TableLib())
-        globals.load(CoroutineLib()); globals.load(StringLib()); globals.load(MathLib()); globals.load(Bit32Lib())
-        globals.load(object : DebugLib() {
-            override fun onInstruction(pc: Int, v: Varargs?, top: Int) {
-                if ((closed && !cleaning) || SystemClock.uptimeMillis() > deadline) throw ScriptStopped()
-            }
-        })
-        LuaC.install(globals)
-        for (key in listOf("debug", "package", "require", "dofile", "loadfile", "load", "loadstring", "collectgarbage", "getmetatable")) globals.set(key, LuaValue.NIL)
+        globals.prepareMiniLua {
+            if ((closed && !cleaning) || SystemClock.uptimeMillis() > deadline) throw ScriptStopped()
+        }
         globals.bind("print") { LuaValue.NONE }
         globals.set("theme", LuaTable().apply { set("mode", "inherit") })
         installMiniStorage(globals, data)
         lifecycle = context.assets.open("oldchat/runtime.lua").use { globals.load(it, "@runtime.lua", "t", globals) }.call(bridge())
-        globals.get("nav").get("push").call(script(pkg.entry).call())
+        globals.launchEntry(script(pkg.entry))
     }
 
     private fun property(node: MiniNode, key: String, value: LuaValue) {
@@ -136,6 +136,8 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
     }
     private fun bridge() = LuaTable().apply {
         set("app", appApi())
+        network.install(this)
+        bind("hide_keyboard") { main.post { if (!closed) hideKeyboard() }; LuaValue.NONE }
         bind("measure") { a ->
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
             paint.textSize = a.checkdouble(2).toFloat().coerceIn(1f, 512f)
@@ -171,7 +173,11 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
             }
             LuaValue.NONE
         }
-        bind("show") { page = it.arg1().node(); LuaValue.NONE }
+        bind("show") { args ->
+            val next = args.arg1().node()
+            main.post { if (!closed) page = next }
+            LuaValue.NONE
+        }
         bind("close") { main.post { if (!closed) exit() }; LuaValue.NONE }
         bind("module") { a ->
             val name = a.checkjstring(1)
@@ -203,7 +209,7 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
 
     private fun appApi() = LuaTable().apply {
         set("id", pkg.id); set("name", pkg.name); set("version", lua(pkg.version)); set("version_name", pkg.versionName)
-        set("source", "local"); set("launch", LuaTable())
+        set("source", "local")
         bind("now") { lua(System.currentTimeMillis()) }
         bind("uptime") { lua(SystemClock.uptimeMillis()) }
         bind("toast") { a ->

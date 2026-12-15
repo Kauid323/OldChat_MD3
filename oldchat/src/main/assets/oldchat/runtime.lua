@@ -80,6 +80,7 @@ ui = {}
 for kind in ('page canvas section web navigator frame tag label loading_view column row stack box scroll hscroll card spacer space divider text button input image icon icon_button switch checkbox slider progress spinner select segmented radio tabs listview cell bubble loading avatar badge chip grid'):gmatch('%S+') do
   ui[kind]=function(opts) return make(kind,opts) end
 end
+ui.vbox,ui.hbox,ui.list=ui.column,ui.row,ui.column
 function ui.is_view(v) return refs[v]~=nil end
 function methods:set(t) for k,x in pairs(t) do self[k]=x end return self end
 function methods:get(k) return attrs[self][k] end
@@ -93,6 +94,7 @@ function methods:children() return attrs[self].children end
 function methods:child(i) return attrs[self].children[i] end
 function methods:find(id)
   if self.id==id then return self end
+  if self.body then local found=self.body:find(id); if found then return found end end
   for _,c in ipairs(self:children()) do local found=c:find(id); if found then return found end end
 end
 function methods:hide() self.visible=false end
@@ -114,6 +116,8 @@ local function notify(name,...)
   for _,fn in ipairs(events[name] or {}) do fn(...) end
 end
 app = host.app
+app.launch = {scene='home',page='',query={}}
+ui.hide_keyboard = host.hide_keyboard
 app.emit=notify
 app.log=print
 function app.on(name,fn) local t=events[name] or {}; events[name]=t; table.insert(t,fn); return fn end
@@ -122,7 +126,8 @@ function app.post(fn) return app.delay(0,fn) end
 function require(name)
   if modules[name]~=nil then return modules[name] end
   modules[name]=true
-  local out=host.module(name)(name)
+  local ok,out=pcall(function() return host.module(name)(name) end)
+  if not ok then modules[name]=nil; error(out) end
   if out~=nil then modules[name]=out end
   return modules[name]
 end
@@ -178,6 +183,54 @@ function await(wait)
   return co.yield(wait)
 end
 function sleep(ms) return await(function(done) app.delay(ms,done) end) end
+http={encode_uri=host.encode_uri}
+function http.request(opts, callback)
+  local function start(done)
+    local function finish(resp,err)
+      if resp and opts.json then resp.json=json.decode(resp.body) end
+      if resp and resp.ok and opts.save_to then
+        local ok,msg=fs.write(opts.save_to,resp.body)
+        if not ok then return done(nil,msg) end
+        resp.path=opts.save_to
+      end
+      return done(resp,err)
+    end
+    local spec={}
+    for k,v in pairs(opts) do spec[k]=v end
+    if type(spec.body)=='table' then spec.body=json.encode(spec.body); spec.encoded=true end
+    return host.request(spec,finish)
+  end
+  if callback then return start(callback) end
+  return await(start)
+end
+function http.get(url,opts,cb)
+  if type(opts)=='function' then cb,opts=opts,nil end
+  opts=opts or {}; opts.method='GET'; opts.url=url
+  return http.request(opts,cb)
+end
+function http.post(url,body,opts,cb)
+  if type(opts)=='function' then cb,opts=opts,nil end
+  opts=opts or {}; opts.method='POST'; opts.url=url; opts.body=body
+  return http.request(opts,cb)
+end
+function http.download(url,path,cb) return http.request({url=url,save_to=path},cb) end
+ws={}
+function ws.connect(url,opts)
+  opts=opts or {}
+  local sock={}
+  local function dispatch(kind,...)
+    if opts[kind] then opts[kind](...) end
+    if kind=='on_message' and opts.on_json then
+      local obj=json.decode(...); if obj then opts.on_json(obj) end
+    end
+  end
+  local conn=host.connect(url,opts,dispatch)
+  function sock:send(x) return conn.send(type(x)=='table' and json.encode(x) or x) end
+  function sock:send_binary(x) return conn.binary(x) end
+  function sock:close() conn.close() end
+  function sock:is_open() return conn.open() end
+  return sock
+end
 for _,name in ipairs({'alert','confirm','prompt','choose','action_sheet','menu'}) do
   ui[name]=function(opts,b,c)
     local cb = type(b)=='function' and b or c

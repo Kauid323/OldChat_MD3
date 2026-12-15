@@ -150,7 +150,8 @@ private fun Library(account: String, close: () -> Unit, launch: (MiniPackage) ->
 private fun Player(pkg: MiniPackage, close: () -> Unit) {
     val context = LocalContext.current.applicationContext
     var generation by remember { mutableIntStateOf(0) }
-    val runtime = remember(pkg, generation) { MiniRuntime(context, pkg, close) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val runtime = remember(pkg, generation) { MiniRuntime(context, pkg, { keyboard?.hide() }, close) }
     DisposableEffect(runtime) {
         runtime.start()
         onDispose { runtime.dispose() }
