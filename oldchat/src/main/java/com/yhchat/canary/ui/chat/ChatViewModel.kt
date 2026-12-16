@@ -35,7 +35,8 @@ data class ChatUiState(
     val newMessageReceived: Boolean = false,
     val chatBackgroundUrl: String? = null,
     val uploadProgress: Float? = null,
-    val scrollToMsgId: String? = null
+    val scrollToMsgId: String? = null,
+    val groupRoles: Map<String, Int> = emptyMap()
 )
 
 @HiltViewModel
@@ -162,6 +163,25 @@ class ChatViewModel @Inject constructor(
             }
             index < 0 -> live.add(message)
             live[index] != message -> live[index] = message
+        }
+    }
+
+    /** Collected by ChatScreen only while the conversation is resumed. */
+    suspend fun observeGroupRoles(chatId: String, chatType: Int) {
+        val chat = current?.takeIf { it.id == chatId && it.type == chatType && it.type == 2 } ?: return
+        suspend fun refresh() {
+            try {
+                val roles = provider.groupRoles(chatId)
+                if (chat.active()) state.update { it.copy(groupRoles = roles) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { }
+        }
+        // Load roles independently from message state; transient failures keep the last known roles.
+        com.yhchat.oldchat.cache.Reads.localOnly { refresh() }
+        provider.updates(chatId).collect {
+            if (!chat.active()) return@collect
+            refresh()
         }
     }
 

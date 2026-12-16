@@ -1,11 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application>
         <activity android:name="com.yhchat.oldchat.CreateGroupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.ChatSearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.ForwardDetailActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.QuoteDetailActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.MiniStoreActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.miniapp.MiniMomentsActivity" android:exported="false" />
+        <activity android:name="com.yhchat.oldchat.miniapp.MiniImageActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.EmojiStoreActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.GroupDiscoverActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.UserDetailActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />

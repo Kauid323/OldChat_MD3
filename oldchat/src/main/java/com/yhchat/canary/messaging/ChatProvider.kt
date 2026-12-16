@@ -23,7 +23,13 @@ fun ChatMessage.attachmentPreview(): String = when (contentType) {
 interface ChatProvider {
     fun access(owner: String): com.yhchat.oldchat.api.OldAccess
     val account: StateFlow<String?>
+    val connectionOnline: StateFlow<Boolean>
     fun updates(target: String): kotlinx.coroutines.flow.Flow<Unit>
+    suspend fun typing(chat: String, on: Boolean)
+    /** Current local typing snapshot; null when nobody is typing. Never performs IO. */
+    fun typingText(chat: String): String?
+    /** Account-qualified chat key, or null to clear the foreground chat. */
+    fun setActiveChat(chat: String?)
     fun owns(id: String): Boolean
     suspend fun restore()
     suspend fun login(identifier: String, password: String)
@@ -39,6 +45,8 @@ interface ChatProvider {
     suspend fun createGroup(user: String, name: String, isPublic: Boolean): String?
     suspend fun contacts(user: String): List<Contact>
     suspend fun resolveChat(user: String, contact: Contact): String
+    /** Current OldChat roles keyed by sender ID: 2 = owner, 1 = admin. */
+    suspend fun groupRoles(chat: String): Map<String, Int>
     suspend fun history(chat: String, type: Int, before: String?): List<ChatMessage>
     suspend fun refreshAttachments(chat: String, type: Int, sequences: List<Long>): List<ChatMessage>
     suspend fun findMessage(chat: String, type: Int, messageId: String): ChatMessage?

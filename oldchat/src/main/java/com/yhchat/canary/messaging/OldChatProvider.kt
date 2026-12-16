@@ -2,6 +2,7 @@ package com.yhchat.canary.messaging
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.net.Uri
 import dagger.Module
 import dagger.Provides
@@ -24,6 +25,9 @@ import com.yhchat.oldchat.api.requireMediaId
 import com.yhchat.oldchat.api.Session
 import com.yhchat.oldchat.api.Quote
 import com.yhchat.oldchat.api.Message
+import com.yhchat.oldchat.api.groupRoles
+import com.yhchat.oldchat.api.rows
+import org.json.JSONObject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +64,22 @@ internal class OldChatProvider(
     private val session get() = sessions.value
     private val socket = OldChatSocket()
     private val connected = MutableStateFlow<Session?>(null)
+    private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    override val connectionOnline = combine(connected, sessions) { connection, current ->
+        connection != null && connection === current
+    }.stateIn(providerScope, SharingStarted.Eagerly, false)
     private class Update(val owner: Session, val chat: Long?)
+    private class TypingUser(val name: String, val expires: Long, val group: Boolean)
+    private val typingLock = Any()
+    private val typingUsers = linkedMapOf<String, LinkedHashMap<Long, TypingUser>>()
+    private val typingUpdates = MutableSharedFlow<Update>(extraBufferCapacity = 32)
+    @Volatile private var activeChat: String? = null
+    private class ActiveRead(val owner: Session, val chat: String) {
+        var pending = 0L
+        var attempted = 0L
+        var running = false
+    }
+    private var activeRead: ActiveRead? = null
 
     // One connection for the foreground list and any open chat, including split screen.
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -76,6 +95,8 @@ internal class OldChatProvider(
                         }.collect { frame ->
                             if (session !== current) return@collect
                             current.cache.event(frame)
+                            updateTyping(current, frame)
+                            readActiveIncoming(current, frame)
                             val chat = frame.optLong("chat_id").takeIf { it > 0 && frame.optString("type") != "upd" }
                             connected.value = current
                             backoff = 1_000L
@@ -91,7 +112,7 @@ internal class OldChatProvider(
                 connected.compareAndSet(current, null)
             }
         }
-    }.shareIn(CoroutineScope(SupervisorJob() + Dispatchers.IO), SharingStarted.WhileSubscribed(1_500L))
+    }.shareIn(providerScope, SharingStarted.WhileSubscribed(1_500L))
 
     override fun updates(target: String): Flow<Unit> = channelFlow {
         val current = session ?: return@channelFlow
@@ -102,6 +123,11 @@ internal class OldChatProvider(
                 if (event.owner === current && (isList || event.chat == null || target == "${current.key}:${event.chat}")) {
                     send(Unit)
                 }
+            }
+        }
+        val typingListener = launch {
+            typingUpdates.collect { event ->
+                if (event.owner === current && (isList || target == "${current.key}:${event.chat}")) send(Unit)
             }
         }
         send(Unit)
@@ -116,7 +142,164 @@ internal class OldChatProvider(
             }
         }
         listener.cancel()
+        typingListener.cancel()
     }.conflate()
+
+    override suspend fun typing(chat: String, on: Boolean) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val current = session ?: error("请先登录旧聊")
+            requireChat(current, chat)
+            // The protocol has no typing-off frame; peers expire the last typing pulse.
+            if (on && connected.value === current) socket.sendTyping(current.token, chat.numericId())
+            Unit
+        }
+    }
+
+    override fun typingText(chat: String): String? = synchronized(typingLock) {
+        val current = session ?: return@synchronized null
+        if (!validChat(current, chat)) return@synchronized null
+        val users = typingUsers[chat] ?: return@synchronized null
+        val now = SystemClock.elapsedRealtime()
+        users.entries.removeAll { it.value.expires <= now }
+        if (users.isEmpty()) { typingUsers.remove(chat); return@synchronized null }
+        val active = users.values.toList()
+        if (!active.first().group) "对方正在输入" else when (active.size) {
+            1 -> "${active[0].name} 正在输入"
+            2 -> "${active[0].name}、${active[1].name} 正在输入"
+            else -> "${active[0].name}、${active[1].name} 等${active.size}人正在输入"
+        }
+    }
+
+    override fun setActiveChat(chat: String?) = synchronized(typingLock) {
+        val current = session
+        if (chat != null) requireChat(current ?: error("请先登录旧聊"), chat)
+        // There is currently no native chat-notification publisher in this host to cancel.
+        // Declaring a visible chat alone never marks its pre-existing history as read.
+        if (chat != activeChat) activeRead = if (chat == null || current == null) null else ActiveRead(current, chat)
+        activeChat = chat
+    }
+
+    private fun readActiveIncoming(current: Session, frame: JSONObject) {
+        fun received(id: Long, message: JSONObject?) {
+            if (id <= 0 || message == null || message.optLong("sender_id") == current.userId) return
+            val seq = message.optLong("seq")
+            if (seq <= 0) return
+            val state = synchronized(typingLock) {
+                val candidate = activeRead ?: return
+                if (session !== current || candidate.owner !== current ||
+                    activeChat != "${current.key}:$id" || candidate.chat != activeChat) return
+                candidate.pending = maxOf(candidate.pending, seq)
+                if (candidate.running || candidate.pending <= candidate.attempted) return
+                candidate.running = true
+                candidate
+            }
+            providerScope.launch {
+                while (true) {
+                    val target = synchronized(typingLock) {
+                        if (session !== current || activeRead !== state || activeChat != state.chat ||
+                            state.pending <= state.attempted) {
+                            state.running = false
+                            return@launch
+                        }
+                        state.pending.also { state.attempted = it }
+                    }
+                    try {
+                        // Use only this event's Session/token, never a newly selected account.
+                        // AccountCache serializes read watermarks and skips already read seqs.
+                        val visible = synchronized(typingLock) {
+                            session === current && activeRead === state && activeChat == state.chat
+                        }
+                        if (!visible) return@launch
+                        current.api.read(current, id, target)
+                        if (session === current && activeChat == state.chat) typingUpdates.tryEmit(Update(current, id))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: RpcException) {
+                        if (e.code == "UNAUTHORIZED") expire(current)
+                    } catch (_: Exception) {
+                        // Do not replay an ambiguous read. A newer received seq can advance it.
+                    }
+                }
+            }
+        }
+        when (frame.optString("type")) {
+            "msg" -> {
+                val message = frame.optJSONObject("message")
+                received(frame.optLong("chat_id").takeIf { it > 0 } ?: message?.optLong("chat_id") ?: 0L, message)
+            }
+            "upd" -> for (event in frame.rows("events")) {
+                if (event.optInt("kind") != 1) continue
+                val message = event.optJSONObject("payload")?.optJSONObject("message")
+                received(event.optLong("chat_id").takeIf { it > 0 } ?: message?.optLong("chat_id") ?: 0L, message)
+            }
+        }
+    }
+
+    private fun validChat(current: Session, chat: String) = chat.startsWith("${current.key}:") &&
+        chat.removePrefix("${current.key}:").toLongOrNull()?.let { it > 0 } == true
+
+    private fun requireChat(current: Session, chat: String) {
+        require(validChat(current, chat)) { "旧聊账号或会话无效" }
+    }
+
+    private fun updateTyping(current: Session, frame: JSONObject) {
+        val chat = frame.optLong("chat_id")
+        if (frame.optString("type") == "typing") {
+            val uid = frame.optLong("user_id")
+            if (chat <= 0 || uid <= 0 || uid == current.userId) return
+            val key = "${current.key}:$chat"
+            // Resolve display names here on IO; synchronous typingText only reads memory.
+            val store = current.cache.store
+            val dialog = store.read("dialogs")?.rows("dialogs")?.firstOrNull { it.optLong("chat_id") == chat }
+            val members = store.read("members/$chat")
+            val member = members?.rows("members")?.firstOrNull { it.optLong("user_id") == uid }
+            val user = members?.rows("users")?.firstOrNull { it.optLong("user_id") == uid }
+                ?: store.read("profile/$uid")?.let { it.optJSONObject("user") ?: it }
+                ?: store.read("friends")?.rows("friends")?.map { it.optJSONObject("user") ?: it }
+                    ?.firstOrNull { it.optLong("user_id", it.optLong("uid")) == uid }
+            val name = member?.optString("group_nick").orEmpty().ifBlank {
+                user?.optString("nickname").orEmpty().ifBlank {
+                    user?.optString("display_name").orEmpty().ifBlank { user?.optString("username").orEmpty() }
+                }
+            }.ifBlank { uid.toString() }.take(80)
+            val record = TypingUser(name, SystemClock.elapsedRealtime() + 9500, dialog?.optInt("type") == 2)
+            synchronized(typingLock) {
+                if (session !== current) return
+                if (typingUsers.size >= 64 && key !in typingUsers) typingUsers.remove(typingUsers.keys.first())
+                val users = typingUsers.getOrPut(key) { linkedMapOf() }
+                if (users.size >= 32 && uid !in users) users.remove(users.keys.first())
+                users[uid] = record
+            }
+            typingUpdates.tryEmit(Update(current, chat))
+            providerScope.launch {
+                delay(9500)
+                val expired = synchronized(typingLock) {
+                    val users = typingUsers[key]
+                    if (session === current && users != null && users[uid] === record) {
+                        users.remove(uid)
+                        if (users.isEmpty()) typingUsers.remove(key)
+                        true
+                    } else false
+                }
+                if (expired) typingUpdates.tryEmit(Update(current, chat))
+            }
+        } else {
+            fun clear(id: Long, message: JSONObject?) {
+                if (id <= 0 || message == null) return
+                val uid = message.optLong("sender_id")
+                val changed = synchronized(typingLock) {
+                    if (session !== current) false else typingUsers["${current.key}:$id"]?.remove(uid) != null
+                }
+                if (changed) typingUpdates.tryEmit(Update(current, id))
+            }
+            if (frame.optString("type") == "msg") clear(chat, frame.optJSONObject("message"))
+            if (frame.optString("type") == "upd") for (event in frame.rows("events")) {
+                if (event.optInt("kind") != 1) continue
+                val message = event.optJSONObject("payload")?.optJSONObject("message")
+                clear(event.optLong("chat_id").takeIf { it > 0 } ?: message?.optLong("chat_id") ?: 0L, message)
+            }
+        }
+    }
 
     private suspend fun expire(current: Session) = lock.withLock {
         if (session === current) {
@@ -128,6 +311,7 @@ internal class OldChatProvider(
     override fun owns(id: String) = id.startsWith("oldchat:")
 
     private fun publish(value: Session?) {
+        socket.disconnect()
         if (value != null) {
             val disk = LocalStore(context.noBackupFilesDir, value.userId)
             value.cache = AccountCache(disk, transport)
@@ -139,7 +323,12 @@ internal class OldChatProvider(
             }
         }
         com.yhchat.oldchat.home.ImageUtils.install(context)
-        sessions.value = value
+        synchronized(typingLock) {
+            typingUsers.clear()
+            activeChat = null
+            activeRead = null
+            sessions.value = value
+        }
         active.value = value?.key
     }
 
@@ -284,6 +473,10 @@ internal class OldChatProvider(
         val seq = numericId()
         require(seq > 0 && this == "$chat:$seq") { "消息不属于当前会话" }
         return seq
+    }
+
+    override suspend fun groupRoles(chat: String) = request(chat) { account ->
+        account.api.groupRoles(account, chat.numericId()).mapKeys { (id, _) -> "oldchat:$id" }
     }
 
     override suspend fun history(chat: String, type: Int, before: String?) = request(chat) { account ->

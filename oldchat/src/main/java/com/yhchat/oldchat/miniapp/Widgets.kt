@@ -30,18 +30,20 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -127,10 +129,11 @@ private fun String.anchor(): Alignment = when (vertical()) {
 }
 
 @Composable
-private fun palette(value: Any?, fallback: Color): Color {
+internal fun miniWidgetPalette(value: Any?, fallback: Color): Color {
     val c = MaterialTheme.colorScheme
     if (value is Number) return Color(value.toLong().toInt())
-    return when (val text = value?.toString()?.lowercase()) {
+    if (value is String) LocalMiniTheme.current?.colors?.get(miniThemeColorName(value))?.let { return Color(it) }
+    return when (val text = value?.toString()?.removePrefix("@")?.lowercase()) {
         null -> fallback
         "none", "false", "transparent" -> Color.Transparent
         "bg", "surface", "dialog_bg", "row" -> c.surface
@@ -155,6 +158,9 @@ private fun palette(value: Any?, fallback: Color): Color {
         }.getOrDefault(fallback)
     }
 }
+
+@Composable
+private fun palette(value: Any?, fallback: Color): Color = miniWidgetPalette(value, fallback)
 
 @Composable
 internal fun MiniWidget(node: MiniNode, modifier: Modifier = Modifier) {
@@ -197,20 +203,7 @@ private fun MiniNode.Widget(modifier: Modifier) {
         .sizeIn(minWidth = num("min_width").coerceIn(0f, 4096f).dp,
             minHeight = num("min_height", if (button) 38f else 0f).coerceIn(0f, 4096f).dp)
     if (str("visibility") == "invisible") m = m.clearAndSetSemantics { }
-    if (!active || listOf("alpha", "rotation", "translation_x", "translation_y", "scale").any { it in props }) {
-        m = m.graphicsLayer {
-            alpha = when {
-                str("visibility") == "invisible" -> 0f
-                !active && (button || kind == "input") -> 0.45f
-                else -> num("alpha", 1f).coerceIn(0f, 1f)
-            }
-            rotationZ = num("rotation")
-            scaleX = num("scale", 1f)
-            scaleY = scaleX
-            translationX = num("translation_x").dp.toPx()
-            translationY = num("translation_y").dp.toPx()
-        }
-    }
+    m = miniWidgetPresentation(this, m)
     if (radius > 0 || kind == "avatar") m = m.clip(shape)
     if (background != Color.Transparent) m = m.background(background)
     if (stroke > 0) m = m.border(stroke.dp, palette(props["border_color"], c.outlineVariant), shape)
@@ -227,7 +220,16 @@ private fun MiniNode.Widget(modifier: Modifier) {
     }
     when (kind) {
         "canvas" -> Drawing(m)
-        "web" -> Text(AnnotatedString.fromHtml(str("html", str("url"))), m)
+        "gl_canvas" -> {
+            val session = props["_glSession"] as? MiniGlSession
+            if (session != null) {
+                SideEffect { session.fps = num("fps", 60f).toInt() }
+                MiniGlCanvas(session, if (props["height"] == null && num("weight") <= 0f) m.height(240.dp) else m)
+            } else Text("OpenGL 画布尚未初始化", m, color = c.onSurfaceVariant)
+        }
+        "video" -> MiniVideo(this, m)
+        "web" -> MiniWeb(this, m)
+        "lyrics" -> MiniLyrics(this, m)
         "page" -> Page(m)
         "column", "vbox", "list", "row", "hbox", "scroll", "hscroll", "card", "section", "bubble" -> Linear(m)
         "grid" -> Grid(m)
@@ -301,9 +303,25 @@ private fun MiniNode.Linear(modifier: Modifier) {
         DisposableEffect(state) { onDispose { scrollOffset = state.value } }
         val density = LocalDensity.current.density
         LaunchedEffect(state, row, density) {
+            snapshotFlow { pendingWidgetCommands("scroll_to", "scroll_to_top", "scroll_to_bottom") }.collect { commands ->
+                for (command in commands) {
+                    val position = when (command.name) {
+                        "scroll_to_top" -> 0
+                        "scroll_to_bottom" -> state.maxValue
+                        else -> (widgetNumber(command.args.getOrNull(if (row) 0 else 1)) * density).toInt().coerceIn(0, state.maxValue)
+                    }
+                    val smooth = if (command.name == "scroll_to_bottom") command.args.firstOrNull() == true else command.args.getOrNull(2) == true
+                    if (smooth && !row) state.animateScrollTo(position) else state.scrollTo(position)
+                    finishWidgetCommands(listOf(command))
+                }
+            }
+        }
+        LaunchedEffect(state, row, density) {
             var nearEnd = false
             snapshotFlow { Triple(state.value, state.maxValue, state.viewportSize) }.collect { (value, max, viewport) ->
                 if (viewport <= 0) return@collect
+                props["scroll_x"] = if (row) value / density else 0f
+                props["scroll_y"] = if (row) 0f else value / density
                 if (bound("on_scroll")) event("on_scroll", if (row) value / density else 0f, if (row) 0f else value / density)
                 val next = max - value <= viewport / 4
                 if (next && !nearEnd) event("on_reach_bottom", this@Linear)
@@ -376,12 +394,7 @@ private fun MiniNode.Label(value: String, modifier: Modifier, defaultColor: Colo
             fontSize = num("size", num("text_size", if (kind in setOf("badge", "tag")) 12f else 15f)).coerceIn(1f, 512f).sp,
             fontWeight = if (flag("bold")) FontWeight.Bold else null,
             fontStyle = if (flag("italic")) FontStyle.Italic else null,
-            fontFamily = when (str("font")) {
-                "mono" -> FontFamily.Monospace
-                "serif" -> FontFamily.Serif
-                "sans" -> FontFamily.SansSerif
-                else -> null
-            },
+            fontFamily = miniHostFontFamily(props["font"] as? String),
             textDecoration = when {
                 flag("underline") -> TextDecoration.Underline
                 flag("strike") -> TextDecoration.LineThrough
@@ -400,7 +413,12 @@ private fun MiniNode.Input(modifier: Modifier) {
     val single = flag("single_line", true) && type != "multiline"
     val limit = num("max_length").toInt()
     val text = str("text")
+    var editor by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    LaunchedEffect(text) {
+        if (editor.text != text) editor = TextFieldValue(text, TextRange(editor.selection.start.coerceIn(0, text.length), editor.selection.end.coerceIn(0, text.length)))
+    }
     var focused by remember { mutableStateOf(false) }
+    var keyboardOnFocus by remember { mutableStateOf(true) }
     val action = when (str("ime")) {
         "search" -> ImeAction.Search
         "go" -> ImeAction.Go
@@ -418,12 +436,48 @@ private fun MiniNode.Input(modifier: Modifier) {
         else -> KeyboardType.Text
     }
     val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(props["_focus"]) { if (num("_focus") > 0 && active) focus.requestFocus() }
+    LaunchedEffect(this, focus, focusManager, keyboardController) {
+        snapshotFlow { pendingWidgetCommands("focus", "blur", "insert", "select_all") }.collect { commands ->
+            for (command in commands) {
+                when (command.name) {
+                    "focus" -> if (active) {
+                        keyboardOnFocus = command.args.firstOrNull() != false
+                        // Apply the IME policy before asking the text field to gain focus.
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        focus.requestFocus()
+                        if (keyboardOnFocus) keyboardController?.show() else keyboardController?.hide()
+                    }
+                    "blur" -> { focusManager.clearFocus(); keyboardController?.hide() }
+                    "select_all" -> editor = editor.copy(selection = TextRange(0, editor.text.length))
+                    "insert" -> {
+                        val latest = str("text")
+                        if (editor.text != latest) editor = TextFieldValue(latest, TextRange(editor.selection.start.coerceIn(0, latest.length), editor.selection.end.coerceIn(0, latest.length)))
+                        val addition = command.args.firstOrNull()?.toString().orEmpty()
+                        val start = editor.selection.min
+                        val end = editor.selection.max
+                        val currentLimit = num("max_length").toInt()
+                        val room = if (currentLimit > 0) (currentLimit - editor.text.length + end - start).coerceAtLeast(0) else Int.MAX_VALUE
+                        val inserted = addition.take(room)
+                        val next = editor.text.replaceRange(start, end, inserted)
+                        editor = TextFieldValue(next, TextRange(start + inserted.length))
+                        // Programmatic edits do not fire user on_change, matching the original API.
+                        change("text", next)
+                    }
+                }
+                finishWidgetCommands(listOf(command))
+            }
+        }
+    }
     OutlinedTextField(
-        value = text,
+        value = editor,
         onValueChange = { next ->
-            val value = if (limit > 0) next.take(limit) else next
-            if (value != text) {
+            val value = if (limit > 0) next.text.take(limit) else next.text
+            editor = next.copy(text = value, selection = TextRange(next.selection.start.coerceIn(0, value.length), next.selection.end.coerceIn(0, value.length)))
+            if (value != str("text")) {
                 change("text", value)
                 event("on_change", value)
             }
@@ -431,17 +485,19 @@ private fun MiniNode.Input(modifier: Modifier) {
         modifier = modifier.focusRequester(focus).onFocusChanged { state ->
             if (focused != state.isFocused) {
                 focused = state.isFocused
+                props["focused"] = focused
                 event(if (focused) "on_focus" else "on_focus_lost", str("text"))
             }
         },
         placeholder = { Text(str("hint"), color = palette(props["hint_color"], MaterialTheme.colorScheme.onSurfaceVariant)) },
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = palette(props["color"] ?: props["text_color"], MaterialTheme.colorScheme.onSurface),
+            fontFamily = miniHostFontFamily(props["font"] as? String),
             fontSize = num("size", num("text_size", 15f)).coerceIn(1f, 512f).sp
         ),
         enabled = active, singleLine = single, minLines = if (single || props["height"] != null) 1 else 3,
         visualTransformation = if (type == "password") PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = action),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = action, showKeyboardOnFocus = keyboardOnFocus),
         keyboardActions = if (bound("on_submit")) KeyboardActions(
             onDone = { event("on_submit", text) }, onGo = { event("on_submit", text) },
             onNext = { event("on_submit", text) }, onSend = { event("on_submit", text) },
@@ -498,7 +554,12 @@ private fun Any?.caption(): String = when (this) {
 @Composable
 private fun MiniNode.Choice(modifier: Modifier) {
     val items = props["items"] as? List<*> ?: emptyList<Any?>()
-    val selected = num("selected", if (kind == "segmented") 1f else 0f).toInt()
+    val selected = num("selected", if (kind in setOf("segmented", "tabs")) 1f else 0f).toInt()
+    val selectedText = items.getOrNull(selected - 1)?.caption().orEmpty()
+    SideEffect {
+        if (props["selected"] == null) props["selected"] = selected
+        if (kind == "select" && props["text"] != selectedText) props["text"] = selectedText
+    }
     fun choose(index: Int) {
         val number = index + 1
         change("selected", number)
@@ -603,6 +664,23 @@ private fun MiniNode.Listing(modifier: Modifier) {
     val rows = props["items"] as? List<*>
     val count = maxOf(children.size, rows?.size ?: num("count").toInt().coerceIn(0, 1000000))
     val list = rememberLazyListState(listIndex, scrollOffset)
+    LaunchedEffect(list) {
+        snapshotFlow { pendingWidgetCommands("scroll_to", "scroll_to_top", "scroll_to_bottom") }.collect { commands ->
+            for (command in commands) {
+                val total = maxOf(children.size, (props["items"] as? List<*>)?.size ?: num("count").toInt())
+                if (total > 0) {
+                    val index = when (command.name) {
+                        "scroll_to_top" -> 0
+                        "scroll_to_bottom" -> total - 1
+                        else -> (widgetNumber(command.args.firstOrNull(), 1f).toInt() - 1).coerceIn(0, total - 1)
+                    }
+                    val smooth = if (command.name == "scroll_to_bottom") command.args.firstOrNull() == true else command.args.getOrNull(1) == true
+                    if (smooth) list.animateScrollToItem(index) else list.scrollToItem(index)
+                }
+                finishWidgetCommands(listOf(command))
+            }
+        }
+    }
     DisposableEffect(list) { onDispose {
         listIndex = list.firstVisibleItemIndex
         scrollOffset = list.firstVisibleItemScrollOffset
@@ -617,6 +695,9 @@ private fun MiniNode.Listing(modifier: Modifier) {
             val first = layout.visibleItemsInfo.firstOrNull()?.index ?: 0
             val top = !list.canScrollBackward
             val bottom = !list.canScrollForward
+            props["_firstVisible"] = layout.visibleItemsInfo.firstOrNull()?.index?.plus(1) ?: 0
+            props["_lastVisible"] = layout.visibleItemsInfo.lastOrNull()?.index?.plus(1) ?: 0
+            props["_atBottom"] = bottom
             if (bound("on_scroll")) event("on_scroll", first + 1, layout.visibleItemsInfo.size, layout.totalItemsCount)
             if (top && !atTop) event("on_reach_top", this@Listing)
             if (bottom && !atBottom) event("on_reach_bottom", this@Listing)
@@ -703,7 +784,13 @@ private fun miniIcon(name: String) = when (name.removePrefix("icon:").lowercase(
             "camera" -> Icons.Default.CameraAlt
             "chat" -> Icons.Default.Chat
             "contacts" -> Icons.Default.People
-            "file" -> Icons.Default.Description
+             "file" -> Icons.Default.Description
+             "red_packet" -> Icons.Default.CardGiftcard
+             "reply" -> Icons.Default.Reply
+             "set_devices" -> Icons.Default.Devices
+             "set_info" -> Icons.Default.Info
+             "set_zoom" -> Icons.Default.ZoomIn
+             "launcher" -> Icons.Default.Apps
             "copy" -> Icons.Default.ContentCopy
             "heart" -> Icons.Default.Favorite
             "heart_outline" -> Icons.Default.FavoriteBorder

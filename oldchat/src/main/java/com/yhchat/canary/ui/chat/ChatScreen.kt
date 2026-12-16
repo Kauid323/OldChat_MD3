@@ -356,6 +356,7 @@ fun ChatScreen(
     LaunchedEffect(chatId, chatType, userId, owner) {
         viewModel.initChat(chatId, chatType, userId)
         owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            launch { viewModel.observeGroupRoles(chatId, chatType) }
             viewModel.observeProvider(chatId, chatType) {
                 listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
                     latestRows.getOrNull(item.index)?.takeIf { it.chatId == chatId && it.msgDeleteTime == null }
@@ -773,6 +774,12 @@ fun ChatScreen(
                             isHighlighted = message.msgId == highlightedMessageId,
                             enableContextMenu = enableChatContextMenu,
                             basicActionsOnly = useProvider,
+                            // The reused message UI uses 100 for owners and 2 for admins.
+                            memberPermission = if (chatType == 2) when (uiState.groupRoles[message.sender.chatId]) {
+                                2 -> 100
+                                1 -> 2
+                                else -> null
+                            } else null,
                             enableSwipeToQuote = enableSwipeToQuote,
                             swipeToQuoteDirection = swipeToQuoteDirection,
                             swipeMessageAction = swipeMessageAction,

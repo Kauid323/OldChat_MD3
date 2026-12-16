@@ -24,7 +24,7 @@ class MiniBootstrapTest {
 
     private fun launch(code: String) {
         val asset = File("src/main/assets/oldchat/runtime.lua")
-        globals.load(asset.readText(), "@runtime.lua").call(host)
+        globals.set("system_event", globals.load(asset.readText(), "@runtime.lua").call(host))
         globals.launchEntry(globals.load(code, "@main.lua"))
     }
 
@@ -70,7 +70,7 @@ class MiniBootstrapTest {
             nav.push(ui.page{title='other'}); assert(level==2)
             nav.replace(ui.page{title='replace'}); assert(level==2)
             app.back(); assert(level==1 and shown.title=='main')
-            app.back(); assert(depth==1 and left:depth()==2 and not right:pop())
+            system_event('back'); assert(depth==1 and left:depth()==2 and not right:pop())
             right:push(ui.text('third')); right:replace(ui.text('new'))
             assert(right:depth()==2 and right:child(2).text=='new')
             assert(right:pop_to_root() and not right:can_pop())

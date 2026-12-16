@@ -62,7 +62,9 @@ class MiniPlayerTest {
             """)
         }
         packages.install(archive.toByteArray().inputStream())
-        val runtime = MiniRuntime(context, packages.installed().single(), {}, {})
+        val provider = com.yhchat.canary.messaging.OldChatProvider(
+            com.yhchat.oldchat.wire.OldChatTransport(), com.yhchat.canary.messaging.OldChatSessionStore(context), context)
+        val runtime = MiniRuntime(context, packages.installed().single(), provider, "oldchat:16", {}, {})
         try {
             runtime.start()
             val deadline = System.nanoTime() + 10_000_000_000L

@@ -722,7 +722,7 @@ fun SenderNameAndTags(
 
     val tags = message.sender.tag ?: emptyList()
     val hasMultipleTags = tags.size > 1
-    val resolvedMemberPermission = if (shouldHideTagsForPrivateChat) {
+    val resolvedMemberPermission = if (conversationChatType != 2) {
         null
     } else {
         resolveMemberPermission(

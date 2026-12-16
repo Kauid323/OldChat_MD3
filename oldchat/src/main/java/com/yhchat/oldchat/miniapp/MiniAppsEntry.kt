@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,13 +38,13 @@ internal class LibraryState {
 }
 
 @Composable
-internal fun MiniAppsScreen(account: String, library: LibraryState, pkg: MiniPackage?, onSelect: (MiniPackage?) -> Unit, onBack: () -> Unit) {
+internal fun MiniAppsScreen(provider: com.yhchat.canary.messaging.ChatProvider, account: String, library: LibraryState, pkg: MiniPackage?, onSelect: (MiniPackage?) -> Unit, onBack: () -> Unit) {
     androidx.activity.compose.BackHandler(enabled = pkg == null, onBack = onBack)
     val screens = rememberSaveableStateHolder()
     Surface(Modifier.fillMaxSize()) {
         Crossfade(pkg, Modifier.fillMaxSize(), animationSpec = tween(210), label = "miniLaunch") { current ->
             if (current == null) screens.SaveableStateProvider("library") { library.Library(account, onBack, onSelect) }
-            else Player(current) { onSelect(null) }
+            else Player(provider, account, current) { onSelect(null) }
         }
     }
 }
@@ -171,21 +172,84 @@ private fun LibraryState.Library(account: String, close: () -> Unit, launch: (Mi
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Player(pkg: MiniPackage, close: () -> Unit) {
-    val context = LocalContext.current.applicationContext
+private fun Player(provider: com.yhchat.canary.messaging.ChatProvider, account: String, pkg: MiniPackage,
+    appDepth: Int = 1, launch: org.json.JSONObject = org.json.JSONObject(), finished: (Any?) -> Unit) {
+    val context = LocalContext.current
     var generation by remember { mutableIntStateOf(0) }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    val runtime = remember(pkg, generation) { MiniRuntime(context, pkg, { keyboard?.hide() }, close) }
+    val runtime = remember(pkg, generation, provider, account) { MiniRuntime(context, pkg, provider, account,
+        { keyboard?.hide() }, { finished(null) }, launch = launch, onResult = finished) }
+    val close = { runtime.signal("pause"); finished(null) }
+    var child by remember(runtime) { mutableStateOf<Pair<MiniPackage, MiniAppLaunch>?>(null) }
+    val openRequest = runtime.openRequest
+    LaunchedEffect(runtime, openRequest) {
+        if (openRequest != null) {
+            if (appDepth >= 5) runtime.finishOpen(openRequest, false, null, "最多同时打开五个小程序")
+            else try {
+                val installed = withContext(Dispatchers.IO) { MiniPackages(context, account).installed() }
+                    .firstOrNull { it.id == openRequest.request.appId }
+                if (installed == null) runtime.finishOpen(openRequest, false, null, "目标小程序尚未安装")
+                else { runtime.signal("pause"); child = installed to openRequest }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { runtime.finishOpen(openRequest, false, null, e.message ?: "打开小程序失败") }
+        }
+    }
+    var showLogs by remember(runtime) { mutableStateOf(false) }
+    val fileRequest = runtime.picker
+    var pendingPick by remember { mutableStateOf<MiniPick?>(null) }
+    var cameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingPick?.answer?.invoke(uri, null); pendingPick = null }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        pendingPick?.answer?.invoke(cameraUri?.takeIf { ok }, null); pendingPick = null; cameraUri = null
+    }
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { runtime.recordPermissionRequested = false }
+    LaunchedEffect(runtime.recordPermissionRequested) {
+        if (runtime.recordPermissionRequested) microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+    LaunchedEffect(fileRequest) {
+        fileRequest?.let { request ->
+            pendingPick = request
+            try {
+                if (request.kind == "camera") {
+                    cameraUri = runtime.prepareCamera()
+                    camera.launch(requireNotNull(cameraUri))
+                } else documents.launch(arrayOf(if (request.kind == "image") "image/*" else request.mime))
+            } catch (e: Exception) { request.answer(null, e.message ?: "无法打开选择器"); pendingPick = null }
+        }
+    }
+    LaunchedEffect(runtime.reloadRequested) { if (runtime.reloadRequested) generation++ }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(runtime) {
         runtime.start()
-        onDispose { runtime.dispose() }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && child == null) runtime.signal("resume")
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) runtime.signal("pause")
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); runtime.dispose() }
     }
+    child?.let { (childPackage, request) ->
+        key(request) {
+            Player(provider, account, childPackage, appDepth + 1, request.request.launch) { result ->
+                child = null
+                runtime.finishOpen(request, true, result, null)
+                runtime.signal("resume")
+            }
+        }
+        return
+    }
+    val outerScheme = MaterialTheme.colorScheme
+    val dark = outerScheme.background.luminance() < 0.5f
+    val theme by runtime.hostServices.theme.collectAsState()
+    SideEffect { runtime.hostServices.updateInheritedTheme(miniThemeFromScheme(outerScheme, dark)) }
+    CompositionLocalProvider(LocalMiniTheme provides theme, LocalMiniPackageDirectory provides pkg.dir) {
+    MaterialTheme(colorScheme = theme.applyTo(outerScheme)) {
     val page = runtime.page
     val error = runtime.errorText
     val back: () -> Unit = { if (error != null || page == null) close() else runtime.signal("back") }
     androidx.activity.compose.BackHandler(onBack = back)
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopAppBar(title = {
+        if (page?.props?.get("topbar") != false) TopAppBar(title = {
             Column {
                 Crossfade(page?.props?.get("title") as? String ?: pkg.name, animationSpec = tween(180), label = "miniTitle") {
                     Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -196,6 +260,7 @@ private fun Player(pkg: MiniPackage, close: () -> Unit) {
             if (page != null) (page.props["actions"] as? List<*>)?.take(3)?.forEachIndexed { index, action ->
                 TextButton(onClick = { page.event("_action", index + 1) }) { Text(action.toString().take(6)) }
             }
+            IconButton(onClick = { showLogs = true }) { Icon(Icons.Default.MoreVert, "运行日志") }
             IconButton(onClick = close) { Icon(Icons.Default.Close, "关闭小程序") }
         })
         when {
@@ -209,21 +274,33 @@ private fun Player(pkg: MiniPackage, close: () -> Unit) {
         }
     }
     runtime.prompt?.let { request -> key(request) { Prompt(request) } }
+    runtime.loading?.let { message -> AlertDialog(onDismissRequest = {}, title = { Text(message) },
+        text = { CircularProgressIndicator() }, confirmButton = {}) }
+    if (showLogs) AlertDialog(onDismissRequest = { showLogs = false }, title = { Text("运行日志") }, text = {
+        LazyColumn(Modifier.heightIn(max = 400.dp)) { items(runtime.logs.toList()) { Text(it, style = MaterialTheme.typography.bodySmall) } }
+    }, confirmButton = { TextButton({ showLogs = false }) { Text("关闭") } },
+        dismissButton = { TextButton({ generation++; showLogs = false }) { Text("重新进入") } })
+    MiniHostDialogs(runtime.hostServices)
+    }
+    }
 }
 
 @Composable
 private fun Prompt(request: MiniPrompt) {
     var value by remember { mutableStateOf(request.text) }
     val cancel = { request.answer(if (request.kind == "confirm") false else null) }
-    AlertDialog(onDismissRequest = cancel, title = { Text(request.title) }, text = {
+    AlertDialog(onDismissRequest = { if (request.cancelable) cancel() }, title = { Text(request.title) }, text = {
         Column {
             if (request.message.isNotEmpty()) Text(request.message)
             if (request.kind == "prompt") OutlinedTextField(value, { value = it.take(request.max) }, placeholder = { Text(request.hint) })
+            request.view?.let { MiniWidget(it, Modifier.fillMaxWidth().heightIn(max = 360.dp)) }
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
                 items(request.choices.size) { i -> TextButton(onClick = { request.answer(i + 1) }, modifier = Modifier.fillMaxWidth()) { Text(request.choices[i]) } }
             }
         }
     }, confirmButton = {
-        if (request.choices.isEmpty()) TextButton(onClick = { request.answer(if (request.kind == "prompt") value else true) }) { Text(request.ok) }
-    }, dismissButton = { if (request.kind != "alert") TextButton(onClick = cancel) { Text(request.cancel) } })
+        if (request.kind == "dialog") Row {
+            request.buttons.forEachIndexed { i, label -> TextButton({ request.answer(i + 1) }) { Text(label) } }
+        } else if (request.choices.isEmpty()) TextButton(onClick = { request.answer(if (request.kind == "prompt") value.trim() else true) }) { Text(request.ok) }
+    }, dismissButton = { if (request.kind !in listOf("alert", "dialog")) TextButton(onClick = cancel) { Text(request.cancel) } })
 }

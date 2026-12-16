@@ -128,7 +128,7 @@ private fun Home(provider: ChatProvider, account: String) {
                         { context.startActivity(context.destination<CreateGroupActivity>(account)) })
                     2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
                         profile, { urls, index, close -> ImageViewer(urls, index, close) })
-                    3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(account, library, miniApp, { miniApp = it }) { tab = 0 }
+                    3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(provider, account, library, miniApp, { miniApp = it }) { tab = 0 }
                     else -> Account(panel, provider, account, profile) { context.startActivity(context.destination<CourtActivity>(account)) }
                 }
             }
