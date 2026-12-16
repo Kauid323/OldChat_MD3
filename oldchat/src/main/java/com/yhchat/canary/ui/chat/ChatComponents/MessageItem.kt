@@ -563,7 +563,7 @@ fun MessageItem(
                         showFreeCopyDialog = true
                     },
                     onQuote = if (canQuote) quoteMessage else null,
-                    onForward = null,
+                    onForward = if (message.msgDeleteTime == null) ({ onForward(message) }) else null,
                     onRecall = { onRecall(message.msgId) },
                     onPlusOne = if (canRepeatText) ({ onPlusOne(message) }) else null,
                     onExternalShare = if (basicActionsOnly && message.contentType != 1) null else externalShareMessage

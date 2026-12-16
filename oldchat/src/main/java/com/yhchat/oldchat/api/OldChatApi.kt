@@ -248,6 +248,15 @@ class OldChatApi(internal val rpc: Rpc) {
         rpc.call("messages.delete", JSONObject().put("chat_id", chatId).put("seq", seq), session.token)
     }
 
+    /** Ask the OldChat server to re-forward an existing source message without rebuilding its media. */
+    fun forward(session: Session, destinationChatId: Long, sourceChatId: Long, sourceSeq: Long) {
+        require(destinationChatId > 0 && sourceChatId > 0 && sourceSeq > 0)
+        val body = FORWARD_PREFIX + JSONObject().put("reforward", "$sourceChatId:$sourceSeq")
+        rpc.call("messages.send", JSONObject().put("chat_id", destinationChatId)
+            .put("random_id", (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1))
+            .put("type", 1).put("body", body), session.token)
+    }
+
     fun setMuted(session: Session, dialog: Dialog, muted: Boolean) {
         require(dialog.id > 0)
         rpc.call("dialogs.setSettings", JSONObject().put("chat_id", dialog.id).put("muted", muted)

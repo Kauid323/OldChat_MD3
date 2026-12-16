@@ -15,6 +15,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -202,6 +203,34 @@ fun ChatScreen(
     val inputBlurReverse by rememberBooleanPreference("layout_settings", "input_background_blur_reverse", false)
     val inputBackdropState = rememberHazeState()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var forwardMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var forwardTargets by remember { mutableStateOf<List<com.yhchat.canary.data.model.Conversation>>(emptyList()) }
+    var loadingForwardTargets by remember { mutableStateOf(false) }
+    var forwardTargetsError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(forwardMessage, useProvider) {
+        if (forwardMessage == null || !useProvider) return@LaunchedEffect
+        loadingForwardTargets = true
+        forwardTargetsError = null
+        try {
+            forwardTargets = viewModel.detailAccess(chatId).run { api, session ->
+                val dialogs = api.dialogs(session)
+                val avatars = api.avatars(session, dialogs.map { it.avatar })
+                dialogs.map { dialog ->
+                    com.yhchat.canary.data.model.Conversation(
+                        chatId = "oldchat:${session.userId}:${dialog.id}", chatType = if (dialog.group) 2 else 1,
+                        name = dialog.title, chatContent = dialog.preview, timestampMs = dialog.activityMs,
+                        unreadMessage = dialog.unread, at = if (dialog.mentioned) 1 else 0,
+                        avatarUrl = avatars[dialog.avatar].orEmpty(),
+                        doNotDisturb = if (dialog.muted) 1 else 0, timestamp = dialog.activityMs / 1000
+                    )
+                }.filterNot { it.chatId == chatId }
+            }
+        } catch (e: Exception) {
+            forwardTargetsError = e.message ?: "读取会话失败"
+        } finally {
+            loadingForwardTargets = false
+        }
+    }
     val baseChatColorScheme = MaterialTheme.colorScheme
     val hasWallpaper = !uiState.chatBackgroundUrl.isNullOrBlank()
     val blurAllowed = chatBlurEnabled && (!blurOnlyWithWallpaper || hasWallpaper)
@@ -832,6 +861,7 @@ fun ChatScreen(
                                 viewModel.recallMessage(msgId, message)
                                 // 动画会在消息状态更新时自动触发
                             },
+                            onForward = { msg -> if (useProvider) forwardMessage = msg },
                             onPlusOne = { msg ->
                                 if (msg.contentType == 1) viewModel.sendMessage(msg.content.text.orEmpty())
                             },
@@ -1213,6 +1243,44 @@ fun ChatScreen(
         }
         com.yhchat.canary.ui.components.ImageViewer(
             currentImageGallery.ifEmpty { listOf(currentImageUrl!!) }, currentImageIndex, dismissViewer
+        )
+    }
+    forwardMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { if (!loadingForwardTargets) forwardMessage = null },
+            title = { Text("转发至") },
+            text = {
+                when {
+                    loadingForwardTargets -> CircularProgressIndicator()
+                    forwardTargetsError != null -> Text(forwardTargetsError!!)
+                    forwardTargets.isEmpty() -> Text("没有可转发的其他会话")
+                    else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        items(forwardTargets, key = { it.chatId }) { target ->
+                            TextButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    forwardMessage = null
+                                    viewModel.forwardMessage(target.chatId, message) {
+                                        Toast.makeText(context, "已转发至 ${target.name}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(target.name, maxLines = 1)
+                                    if (target.chatContent.isNotBlank()) {
+                                        Text(target.chatContent, maxLines = 1,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { forwardMessage = null }, enabled = !loadingForwardTargets) { Text("取消") }
+            }
         )
     }
     } // LocalChatWallpaperColors

@@ -298,6 +298,21 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun forwardMessage(destinationChat: String, message: ChatMessage, onSuccess: () -> Unit = {}) {
+        val chat = current ?: return
+        if (!chat.active() || !usesProvider(chat.id) || destinationChat == chat.id || message.msgDeleteTime != null) return
+        viewModelScope.launch {
+            try {
+                provider.forward(chat.id, destinationChat, message)
+                if (chat.active()) onSuccess()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (chat.active()) state.update { it.copy(error = e.message ?: "转发失败") }
+            }
+        }
+    }
+
     fun loadMessageByIdAndScroll(quoteMsgId: String, targetMsgSeq: Long? = null) {
         val chat = current ?: return
         if (!chat.active()) return

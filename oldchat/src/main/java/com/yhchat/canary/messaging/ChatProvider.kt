@@ -43,6 +43,7 @@ interface ChatProvider {
     suspend fun refreshAttachments(chat: String, type: Int, sequences: List<Long>): List<ChatMessage>
     suspend fun findMessage(chat: String, type: Int, messageId: String): ChatMessage?
     suspend fun send(chat: String, text: String, quote: ChatMessage? = null, mentions: List<String> = emptyList())
+    suspend fun forward(sourceChat: String, destinationChat: String, message: ChatMessage)
     suspend fun sendAttachment(chat: String, uri: android.net.Uri, kind: AttachmentKind, progress: (Float) -> Unit)
     suspend fun recall(chat: String, message: ChatMessage)
     suspend fun setMuted(chat: String, muted: Boolean)

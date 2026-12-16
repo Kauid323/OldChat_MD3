@@ -320,6 +320,14 @@ internal class OldChatProvider(
         account.api.send(account, chat.numericId(), text, ref, mentions.map { it.sequenceIn("oldchat") })
     }
 
+    override suspend fun forward(sourceChat: String, destinationChat: String, message: ChatMessage) = request(destinationChat) { account ->
+        require(sourceChat.startsWith("${account.key}:") && message.chatId == sourceChat && message.msgDeleteTime == null) {
+            "只能转发当前旧聊账号中的有效消息"
+        }
+        val sourceSeq = message.msgId.sequenceIn(sourceChat)
+        account.api.forward(account, destinationChat.numericId(), sourceChat.numericId(), sourceSeq)
+    }
+
     override suspend fun sendAttachment(chat: String, uri: android.net.Uri, kind: AttachmentKind, progress: (Float) -> Unit) {
         val job = currentCoroutineContext()
         request(chat) { account ->
