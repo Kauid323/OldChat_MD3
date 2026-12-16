@@ -248,13 +248,56 @@ class OldChatApi(internal val rpc: Rpc) {
         rpc.call("messages.delete", JSONObject().put("chat_id", chatId).put("seq", seq), session.token)
     }
 
-    /** Ask the OldChat server to re-forward an existing source message without rebuilding its media. */
+    /** Forward an existing record through OldChat's native bundle and attachment-reference format. */
     fun forward(session: Session, destinationChatId: Long, sourceChatId: Long, sourceSeq: Long) {
-        require(destinationChatId > 0 && sourceChatId > 0 && sourceSeq > 0)
-        val body = FORWARD_PREFIX + JSONObject().put("reforward", "$sourceChatId:$sourceSeq")
-        rpc.call("messages.send", JSONObject().put("chat_id", destinationChatId)
+        require(destinationChatId > 0 && sourceChatId > 0 && sourceSeq in 1 until Long.MAX_VALUE)
+        val source = history(session, sourceChatId, sourceSeq + 1).firstOrNull { it.seq == sourceSeq }
+            ?: error("找不到要转发的原消息")
+        require(!source.deleted && source.type != 6) { "这条消息不可转发" }
+
+        val body: String
+        val mediaIds = JSONArray()
+        if (source.forward != null) {
+            // The server has a special reforward path for a saved bundle. It keeps all nested rows
+            // and their original media without duplicating the JSON envelope.
+            body = FORWARD_PREFIX + JSONObject().put("reforward", "$sourceChatId:$sourceSeq")
+        } else {
+            val kind = when (source.type) {
+                2 -> "image"
+                3 -> "voice"
+                4 -> "resource"
+                5 -> "red_packet"
+                7 -> "card"
+                8 -> "miniapp"
+                9 -> "video"
+                else -> "text"
+            }
+            val row = JSONObject().put("src", "$sourceChatId:$sourceSeq")
+                .put("sender", source.name).put("sender_id", source.senderId)
+                .put("time", source.createdMs).put("type", kind)
+            val quote = source.quote
+            val content = if (quote == null) source.body else JSONObject().put("v", 2)
+                .put("text", source.body)
+                .put("quote", JSONObject().put("id", quote.seq?.let { "$sourceChatId:$it" }.orEmpty())
+                    .put("from_uid", quote.senderId.toString()).put("from_name", quote.name)
+                    .put("type", quote.kind).put("text", quote.text)).toString()
+            if (content.isNotEmpty()) row.put("body", content)
+            source.media?.let { media ->
+                if (media.id > 0) {
+                    row.put("media_id", media.id)
+                    mediaIds.put(media.id)
+                } else media.url?.let { row.put("media_url", it) }
+                if (media.durationMs > 0) row.put("duration_ms", media.durationMs)
+                if (source.type == 9 && media.thumbId > 0 && media.thumbId != media.id) mediaIds.put(media.thumbId)
+            }
+            body = FORWARD_PREFIX + JSONObject().put("title", "聊天记录")
+                .put("items", JSONArray().put(row))
+        }
+        val params = JSONObject().put("chat_id", destinationChatId)
             .put("random_id", (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1))
-            .put("type", 1).put("body", body), session.token)
+            .put("type", 1).put("body", body)
+        if (mediaIds.length() > 0) params.put("forward_media_ids", mediaIds)
+        rpc.call("messages.send", params, session.token)
     }
 
     fun setMuted(session: Session, dialog: Dialog, muted: Boolean) {

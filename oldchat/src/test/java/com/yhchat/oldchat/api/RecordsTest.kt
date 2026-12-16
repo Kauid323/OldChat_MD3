@@ -81,6 +81,46 @@ class RecordsTest {
         assertEquals(5432L, video.content.audioTime)
     }
 
+    @Test fun forwardingTextBuildsNativeForwardBundle() {
+        var sent: JSONObject? = null
+        val capture = OldChatApi { method, params, _ ->
+            when (method) {
+                "messages.getHistory" -> JSONObject().put("messages", JSONArray().put(JSONObject()
+                    .put("chat_id", 11).put("seq", 7).put("type", 1).put("body", "hello")
+                    .put("sender_id", 5).put("created_at", 1700000000000L)))
+                "messages.send" -> params.also { sent = it }
+                else -> error(method)
+            }
+        }
+        capture.forward(session, 22, 11, 7)
+        val params = requireNotNull(sent)
+        assertEquals(22L, params.getLong("chat_id"))
+        assertEquals(1, params.getInt("type"))
+        val bundle = parseForward(params.getString("body"))!!
+        assertEquals("hello", bundle.lines.single().message.body)
+        assertEquals("11:7", bundle.lines.single().source)
+        assertFalse(params.has("forward_media_ids"))
+    }
+
+    @Test fun forwardingImageReferencesTheOriginalMediaId() {
+        var sent: JSONObject? = null
+        val api = OldChatApi { method, params, _ ->
+            when (method) {
+                "messages.getHistory" -> JSONObject().put("messages", JSONArray().put(JSONObject()
+                    .put("chat_id", 11).put("seq", 8).put("type", 2).put("body", "")
+                    .put("sender_id", 5).put("media_id", 77)))
+                "media.getUrls" -> JSONObject().put("urls", JSONArray().put(JSONObject()
+                    .put("media_id", 77).put("url", "https://example.org/image")))
+                "messages.send" -> params.also { sent = it }
+                else -> error(method)
+            }
+        }
+        api.forward(session, 22, 11, 8)
+        val params = requireNotNull(sent)
+        assertEquals("[77]", params.getJSONArray("forward_media_ids").toString())
+        assertEquals(2, parseForward(params.getString("body"))!!.lines.single().message.type)
+    }
+
     @Test fun swipeDirectionMatchesStoredPreference() {
         assertTrue(SwipeToQuoteDirection.fromPreference(1).allows(-10f))
         assertFalse(SwipeToQuoteDirection.fromPreference(1).allows(10f))
