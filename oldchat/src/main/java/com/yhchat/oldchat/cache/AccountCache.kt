@@ -255,7 +255,7 @@ internal class AccountCache(
             // These requests read live state; they must not invalidate account/profile
             // snapshots through the generic write hook below.
             "friends.requests", "users.find", "chats.joinRequests", "moments.notifications",
-            "moments.notifications.unread", "moments.get", "redpacket.detail", "miniapp.get" -> remote()
+            "moments.notifications.unread", "moments.get", "redpacket.detail", "miniapp.get", "chats.preview" -> remote()
             "users.me" -> snapshot("me", ACCOUNT_TTL)
             "chats.getInfo" -> snapshot("info/$chat", 120_000)
             "me.scratch.status" -> snapshot(method, ACCOUNT_TTL)
@@ -328,13 +328,14 @@ internal class AccountCache(
         }
     }
     private fun changed(method: String, p: JSONObject, result: JSONObject) {
-        val chat = p.optLong("chat_id")
-        if (method in setOf("chats.join", "chats.leave", "chats.dissolve")) {
+        val chat = if (method == "chats.invites.respond") result.optLong("chat_id") else p.optLong("chat_id")
+        val acceptedInvite = method == "chats.invites.respond" && p.optBoolean("accept")
+        if (method in setOf("chats.join", "chats.leave", "chats.dissolve") || (acceptedInvite && chat > 0)) {
             val pending = method == "chats.join" && result.optString("status").equals("pending", true)
             for (key in store.keys("discover")) {
                 val page = store.read("discover/$key") ?: continue
                 val item = page.rows("items").firstOrNull { it.optLong("chat_id") == chat } ?: continue
-                item.put("is_member", method == "chats.join" && !pending).put("join_pending", pending)
+                item.put("is_member", acceptedInvite || (method == "chats.join" && !pending)).put("join_pending", pending)
                 store.save("discover/$key", page)
             }
         }

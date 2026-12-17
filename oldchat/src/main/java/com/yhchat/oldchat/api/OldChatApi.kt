@@ -59,7 +59,7 @@ data class Message(
     val createdMs: Long, val type: Int, val body: String, val deleted: Boolean,
     val quote: Quote? = null, val media: Media? = null,
     val title: String = "", val titleColor: String = "",
-    val forward: ForwardBundle? = null
+    val forward: ForwardBundle? = null, val contactAvatarUrl: String = ""
 ) {
     val displayText: String get() = if (deleted) "[消息已撤回]" else when (type) {
         1, 6 -> forward?.let { "[聊天记录] ${it.title}" }
@@ -68,7 +68,7 @@ data class Message(
         3 -> "[语音]"
         4 -> "[文件]"
         5 -> redPacketCard()?.let { "[红包] ${it.title}" } ?: "[红包]"
-        7 -> "[名片]"
+        7 -> contactCard()?.preview ?: "[名片]"
         8 -> miniAppCard()?.let { "[小程序] ${it.displayTitle}" } ?: "[小程序]"
         9 -> "[视频]"
         else -> "[暂不支持的消息]"

@@ -6,6 +6,7 @@ import com.yhchat.canary.data.model.MessageSender
 import com.yhchat.oldchat.api.Message
 import com.yhchat.oldchat.api.redPacketCard
 import com.yhchat.oldchat.api.miniAppCard
+import com.yhchat.oldchat.api.contactCard
 
 internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avatarUrl: String = avatar): ChatMessage {
     val preview = quote?.let { if (it.name.isBlank()) it.text else "${it.name}：${it.text}" }
@@ -13,8 +14,9 @@ internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avat
     val url = attachment?.url
     val packet = redPacketCard()
     val app = miniAppCard()
+    val card = contactCard()?.let { it.copy(avatar = contactAvatarUrl.ifBlank { it.avatar }) }
     val content = when {
-        type == 5 || type == 8 -> MessageContent(text = body.ifBlank { displayText }, redPacket = packet, miniApp = app)
+        type == 5 || type == 7 || type == 8 -> MessageContent(text = body.ifBlank { displayText }, redPacket = packet, miniApp = app, contactCard = card)
         attachment == null || url == null -> MessageContent(text = displayText, quoteMsgText = preview)
         type == 2 -> MessageContent(imageUrl = url, width = attachment.width.toLong(), height = attachment.height.toLong())
         type == 3 -> MessageContent(audioUrl = url, audioTime = (attachment.durationMs + 999L) / 1000L)
@@ -24,7 +26,7 @@ internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avat
         else -> MessageContent(text = displayText)
     }
     val displayType = when {
-        type == 1 || type == 5 || type == 8 -> type
+        type == 1 || type == 5 || type == 7 || type == 8 -> type
         url == null -> 0
         type == 3 -> 11
         type == 9 -> 10

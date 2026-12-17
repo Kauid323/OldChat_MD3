@@ -79,6 +79,7 @@ fun MessageContentView(
         when {
             content.redPacket != null -> RedPacketMessageCard(message, content.redPacket, onLongClick, onError)
             content.miniApp != null -> MiniAppMessageCard(message, content.miniApp, onLongClick, onError)
+            content.contactCard != null -> ContactMessageCard(message, content.contactCard, onLongClick, onError)
             content.forward != null -> {
                 val record = content.forward
                 val context = LocalContext.current

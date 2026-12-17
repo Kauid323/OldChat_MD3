@@ -89,6 +89,7 @@ data class MessageContent(
     val forward: com.yhchat.oldchat.api.ForwardBundle? = null,
     val redPacket: com.yhchat.oldchat.api.RedPacketCard? = null,
     val miniApp: com.yhchat.oldchat.api.MiniAppCard? = null,
+    val contactCard: com.yhchat.oldchat.api.ContactCard? = null,
     val audioUrl: String? = null,
     val audioTime: Long? = null,
     val stickerItemId: Long? = null,

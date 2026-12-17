@@ -2,6 +2,48 @@ package com.yhchat.oldchat.api
 
 import org.json.JSONObject
 
+/** Wire type 7. id is internal; ncuid is a public account code, even when numeric. */
+data class ContactCard(
+    val kind: String, val id: String, val ncuid: String, val name: String, val avatar: String,
+    val subtitle: String, val memberCount: Int, val joinApproval: Boolean, val sharerName: String,
+    val inviteId: Long, val inviterName: String, val inviteeId: String, val inviteeName: String, val status: Int
+) {
+    val isGroup get() = kind == "group" || kind == "group_invite"
+    val isInvite get() = kind == "group_invite"
+    val displayName get() = name.ifBlank { if (isGroup) "群聊" else "用户" }
+    val label get() = when {
+        isInvite -> when (status) { 1 -> "群聊邀请 · 已同意"; 2 -> "群聊邀请 · 已拒绝"; else -> "群聊邀请 · 待确认" }
+        isGroup -> "群名片" + if (memberCount > 0) " · ${memberCount}人" else ""
+        else -> "个人名片"
+    }
+    val description get() = when {
+        isInvite -> "${inviterName.ifBlank { "好友" }} 邀请 ${inviteeName.ifBlank { "对方" }} 加入群聊"
+        isGroup -> if (joinApproval) "加入需群主或管理员审核" else "点击查看并加入"
+        else -> subtitle.ifBlank { ncuid.takeIf { it.isNotBlank() }?.let { "UID $it" } ?: "点击查看主页" }
+    }
+    val preview get() = "[${if (isInvite) "群聊邀请" else if (isGroup) "群名片" else "名片"}] $displayName"
+
+    internal fun body(): String = JSONObject().put("card", JSONObject()
+        .put("kind", kind).put("id", id).put("ncuid", ncuid).put("name", name).put("avatar", avatar)
+        .put("subtitle", subtitle).put("member_count", memberCount).put("join_approval", joinApproval)
+        .put("sharer_name", sharerName).put("invite_id", inviteId).put("inviter_name", inviterName)
+        .put("invitee_id", inviteeId).put("invitee_name", inviteeName).put("status", status)).toString()
+}
+
+internal fun parseContactCard(body: String): ContactCard? {
+    val row = body.cardObject()?.optJSONObject("card") ?: return null
+    val id = row.identifier("id")
+    val code = row.identifier("ncuid")
+    if (id.isBlank() && code.isBlank()) return null
+    val kind = row.text("kind").trim().takeIf { it == "group" || it == "group_invite" } ?: "user"
+    return ContactCard(kind, id, code, row.text("name").trim(), row.text("avatar").trim(),
+        row.text("subtitle").trim(), row.optInt("member_count").coerceAtLeast(0), row.optBoolean("join_approval"),
+        row.text("sharer_name").trim(), row.identifier("invite_id").toLongOrNull()?.coerceAtLeast(0) ?: 0,
+        row.text("inviter_name").trim(), row.identifier("invitee_id"), row.text("invitee_name").trim(), row.optInt("status"))
+}
+
+fun Message.contactCard(): ContactCard? = if (deleted || type != 7) null else parseContactCard(body)
+
 /** Wire type 5: packet_id is an opaque identifier, not a chat/message sequence. */
 data class RedPacketCard(val packetId: String, val title: String)
 
