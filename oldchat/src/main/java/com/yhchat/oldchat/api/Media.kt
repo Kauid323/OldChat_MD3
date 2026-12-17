@@ -120,11 +120,19 @@ internal class MediaLinks {
         }
         val links = fetch(rpc, account, keys)
         val cardAvatars = avatars(rpc, account, rows.mapNotNull { it.contactCard()?.avatar }.filter(String::isNotBlank))
+        val resources = (rpc as? AccountCache)?.resources
         return rows.map { row ->
             val media = row.media
-            row.copy(contactAvatarUrl = cardAvatars[row.contactCard()?.avatar].orEmpty(), media = media?.copy(
+            val resolved = media?.copy(
                 url = links[MediaKey(chat, media.id)] ?: media.url,
-                thumbUrl = thumbnail(row, media)?.let { links[it] } ?: media.thumbUrl))
+                thumbUrl = thumbnail(row, media)?.let { links[it] } ?: media.thumbUrl)
+            if (row.type == 2 && !row.deleted) {
+                for (url in listOfNotNull(resolved?.url, resolved?.thumbUrl).filter(String::isNotBlank).distinct()) {
+                    try { resources?.noteUsage(url, "images", chat) }
+                    catch (_: java.io.IOException) { }
+                }
+            }
+            row.copy(contactAvatarUrl = cardAvatars[row.contactCard()?.avatar].orEmpty(), media = resolved)
         }
     }
 

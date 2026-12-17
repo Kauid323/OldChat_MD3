@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONArray
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 
@@ -16,9 +17,92 @@ internal class Resources(val store: LocalStore) {
     private fun raw(url: String) = digest(url.toHttpUrl().newBuilder().fragment(null).build().toString())
     fun key(url: String): String {
         val raw = raw(url)
-        return store.read("aliases/$raw")?.optString("key")?.takeIf { it.length == 64 } ?: raw
+        return store.read("aliases/$raw")?.optString("key")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: raw
     }
-    private fun file(key: String) = File(store.root, "assets/${key.take(2)}/$key")
+    private fun file(key: String): File {
+        require(key.matches(Regex("[0-9a-f]{64}")))
+        return store.checkedFile("assets/${key.take(2)}/$key")
+    }
+
+    /** Additive attribution: a physical file may be used in several conversations.
+     * Kept separately from image bytes so clearing history does not lose ownership. */
+    fun noteUsage(url: String, kind: String, chatId: Long? = null) {
+        noteKeyUsage(key(url), kind, chatId)
+    }
+
+    internal fun noteKeyUsage(key: String, kind: String, chatId: Long? = null) {
+        require(key.matches(Regex("[0-9a-f]{64}")))
+        val normalized = when (kind.lowercase(java.util.Locale.ROOT)) {
+            "images", "image" -> "images"
+            "avatars", "avatar" -> "avatars"
+            "stickers", "sticker" -> "stickers"
+            else -> "other"
+        }
+        // Attribution has no asset I/O: serialize it on the disk monitor only.
+        // In particular, storage management must never wait for a downloader's
+        // key lock while holding the account's disk transaction.
+        store.transaction {
+            val saved = store.read("usage/$key") ?: JSONObject()
+            fun values(field: String): MutableSet<String> {
+                val rows = saved.optJSONArray(field) ?: return linkedSetOf()
+                return (0 until rows.length()).mapTo(linkedSetOf()) { rows.optString(it) }
+            }
+            val kinds = values("kinds")
+            val chats = values("chats")
+            val changedKind = kinds.add(normalized)
+            val changedChat = normalized == "images" && chatId != null && chatId > 0 && chats.add(chatId.toString())
+            if (changedKind || changedChat) store.save("usage/$key", saved.put("kinds", JSONArray(kinds)).put("chats", JSONArray(chats)))
+        }
+    }
+
+    /** Fetch/copy without the store monitor, then publish with the monitor. A
+     * storage scan therefore sees either the pending file or the final asset. */
+    private fun replaceCached(key: String, write: (File) -> Unit) {
+        val pending = store.transaction {
+            val target = file(key)
+            val directory = checkNotNull(target.parentFile)
+            if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) throw IOException("无法创建缓存目录")
+            File.createTempFile(".pending-", ".tmp", directory)
+        }
+        try {
+            write(pending)
+            store.transaction {
+                val target = file(key)
+                if (pending.canonicalFile != pending.absoluteFile || !pending.renameTo(target)) throw IOException("无法保存缓存")
+            }
+        } finally { if (pending.canonicalFile == pending.absoluteFile) pending.delete() }
+    }
+
+    /** Atomically publish a local favourite only while its original still exists.
+     * The caller may decode/save metadata here, but must not perform network I/O. */
+    internal fun withCachedAsset(asset: File, block: () -> Unit) {
+        val key = asset.name
+        if (!key.matches(Regex("[0-9a-f]{64}"))) throw IOException("收藏原图无效")
+        synchronized(lock(key)) {
+            store.transaction {
+                val expected = file(key)
+                if (asset.absoluteFile != expected || asset.canonicalFile != asset.absoluteFile ||
+                    !expected.isFile || expected.length() <= 0) throw IOException("收藏原图已失效，请重试")
+                block()
+            }
+        }
+    }
+
+    /** Shares the exact lock used by obtain/seed, so a completed download cannot
+     * publish its pending file after this deletion. No account/network gate here. */
+    internal fun removeCached(key: String, canDelete: () -> Boolean = { true }): Pair<Long, Int> = synchronized(lock(key)) {
+        try {
+            store.transaction {
+                if (!canDelete()) return@transaction (0L to 0)
+                val target = file(key)
+                if (!target.exists()) return@transaction (0L to 0)
+                if (!target.isFile) return@transaction (0L to 1)
+                val bytes = target.length()
+                if (target.delete()) bytes to 0 else 0L to 1
+            }
+        } catch (_: IOException) { 0L to 1 }
+        catch (_: SecurityException) { 0L to 1 }
+    }
     fun cachedLink(identity: String, now: Long): Pair<String, Long>? {
         val key = digest(identity)
         val link = store.read("links/$key") ?: return null
@@ -38,7 +122,7 @@ internal class Resources(val store: LocalStore) {
         val key = digest(identity)
         synchronized(lock(key)) {
             if (file(key).length() == 0L && source.length() > 0) {
-                file(key).replaceAtomically { temp -> source.inputStream().use { input -> temp.outputStream().use { input.copyTo(it) } } }
+                replaceCached(key) { temp -> source.inputStream().use { input -> temp.outputStream().use { input.copyTo(it) } } }
                 store.save("types/$key", JSONObject().put("mime", mime))
             }
         }
@@ -50,7 +134,7 @@ internal class Resources(val store: LocalStore) {
         return synchronized(lock(key)) {
             if (target.length() > 0) return@synchronized Asset(target, store.read("types/$key")?.optString("mime"))
             var mime: String? = null
-            target.replaceAtomically { temp ->
+            replaceCached(key) { temp ->
                 mime = fetch(temp)
                 if (temp.length() == 0L) throw IOException("资源为空")
             }

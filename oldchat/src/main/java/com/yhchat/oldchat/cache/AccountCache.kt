@@ -65,6 +65,21 @@ internal class AccountCache(
         revisions.getOrPut(key) { AtomicLong() }.incrementAndGet()
         store.remove(stamp(key)); retryAfter.remove(key)
     }
+    /** Disk-only storage administration. Never acquire requestLocks/warmLock:
+     * those gates can be held by an RPC for the duration of a network request. */
+    internal fun <T> storageTransaction(block: () -> T): T = synchronized(lock) { store.transaction(block) }
+
+    internal fun invalidateStorage(chats: Set<Long>, paths: Set<String>) {
+        for (chat in chats) historyEpochs.getOrPut(chat) { AtomicLong() }.incrementAndGet()
+        paths.forEach { path ->
+            revisions.getOrPut(path) { AtomicLong() }.incrementAndGet()
+            retryAfter.remove(path)
+        }
+    }
+    internal fun storageHistoryChats(): Set<Long> = historyEpochs.keys.toSet()
+    private fun historyEpoch(chat: Long): Long = synchronized(lock) {
+        historyEpochs.getOrPut(chat) { AtomicLong() }.get()
+    }
     private fun fresh(key: String, ttl: Long): Boolean {
         val time = store.read(stamp(key))?.optLong("time") ?: return false
         val current = now()
@@ -118,8 +133,7 @@ internal class AccountCache(
         }
         return when (method) {
             "dialogs.get" -> {
-                val old = store.read("dialogs")
-                val version = revision("dialogs")
+                val (old, version) = synchronized(lock) { store.read("dialogs") to revision("dialogs") }
                 read("dialogs", 12_000, old) {
                     // A forced refresh is also the recovery path after updates
                     // retention was exceeded: do not resume from the stale delta cursor.
@@ -129,8 +143,8 @@ internal class AccountCache(
                     // An event/read/recall while this request was in flight wins. The
                     // invalidated timestamp makes the next read fetch another delta.
                     val current = store.read("dialogs")
-                    if (version != revision("dialogs") && current != null) {
-                        if (Reads.strict) throw IOException("会话状态在刷新中变化，请重试")
+                    if (version != revision("dialogs")) {
+                        if (Reads.strict || current == null) throw Reads.Missing()
                         return@synchronized current
                     }
                     val merged = current?.rows("dialogs").orEmpty().associateByTo(linkedMapOf()) { it.optLong("chat_id") }
@@ -157,14 +171,13 @@ internal class AccountCache(
             }
             "chat.members.diff" -> {
                 val key = "members/$chat"
-                val old = store.read(key)
-                val version = revision(key)
+                val (old, version) = synchronized(lock) { store.read(key) to revision(key) }
                 val cursor = old?.optLong("next_ver") ?: 0L
                 val more = p.optLong("since_ver") > 0 && old?.optBoolean("has_more") == true
                 read(key, 120_000L, old, more) {
                     val delta = remote(JSONObject(p.toString()).put("since_ver", cursor))
                     synchronized(lock) {
-                    if (version != revision(key) && store.read(key) != null) return@synchronized checkNotNull(store.read(key))
+                    if (version != revision(key)) return@synchronized (store.read(key) ?: throw Reads.Missing())
                     val reset = delta.optBoolean("reset") || delta.optBoolean("full")
                     val next = delta.optLong("next_ver", cursor)
                     val hasMore = delta.optBoolean("has_more")
@@ -193,7 +206,7 @@ internal class AccountCache(
             }
             "messages.getHistory" -> {
                 val timeline = history(chat)
-                val epoch = historyEpochs[chat]?.get() ?: 0L
+                val epoch = historyEpoch(chat)
                 val editVersion = timeline.editVersion()
                 val before = p.optLong("anchor_seq")
                 val limit = p.getInt("limit")
@@ -467,7 +480,7 @@ internal class AccountCache(
         val size = limit.coerceIn(1, 100)
         currentCoroutineContext().ensureActive()
         checkActive()
-        val epoch = historyEpochs[chat]?.get() ?: 0L
+        val epoch = historyEpoch(chat)
         val version = revision("history/$chat")
         val editVersion = history(chat).editVersion()
         val page = network.call("messages.getHistory", JSONObject().put("chat_id", chat)
@@ -491,7 +504,7 @@ internal class AccountCache(
     ) = warmLock.withLock {
         require(chat > 0)
         val timeline = history(chat)
-        val epoch = historyEpochs[chat]?.get() ?: 0L
+        val epoch = historyEpoch(chat)
         val planning = Any()
         val inFlight = mutableSetOf<Long>()
         val attempted = mutableSetOf<Long>()

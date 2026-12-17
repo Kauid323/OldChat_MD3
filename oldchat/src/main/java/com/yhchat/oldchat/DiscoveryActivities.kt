@@ -54,7 +54,7 @@ private fun AccountActivity.Browse(owner: String, kind: Catalog) {
     val packages = remember(owner) { MiniPackages(applicationContext, owner) }
     var installed by remember { mutableStateOf(emptyMap<String, Int>()) }
     var saved by remember { mutableStateOf(emptyList<Entry>()) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(if (kind == Catalog.Emoji && intent.getBooleanExtra("favorites", false)) 1 else 0) }
     var input by rememberSaveable { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }

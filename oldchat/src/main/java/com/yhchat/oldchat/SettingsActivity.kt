@@ -37,7 +37,12 @@ import dagger.hilt.android.AndroidEntryPoint
 class SettingsActivity : AccountActivity() {
     @Composable override fun Content(owner: String) {
         val category = intent.getStringExtra("category")
-        if (category == "详情" || category == "关于") {
+        if (category == "存储空间") {
+            val access = remember(owner) { provider.access(owner) }
+            StorageManagementScreen(access, onBack = { finish() }, onFavorites = {
+                startActivity(destination<EmojiStoreActivity>(owner).putExtra("favorites", true))
+            })
+        } else if (category == "详情" || category == "关于") {
             val access = remember(owner) { provider.access(owner) }
             AboutScreen(onBack = { finish() }, onOldChat = {
                 val peer = access.findFriendUser("8516939")
@@ -55,6 +60,7 @@ private val categories = listOf(
     Section("聊天与交互", "动画、消息菜单、滑动引用与引用消息直接跳转", Icons.Default.Forum),
     Section("界面布局", "导航栏、聊天顶栏、输入栏、表情与群成员标识", Icons.Default.Tune),
     Section("网络与通知", "消息通知、后台接收、通知栏回复与省流量模式", Icons.Default.Notifications),
+    Section("存储空间", "缓存占用、聊天记录、图片、头像与表情包", Icons.Default.Storage),
     Section("详情", "应用版本、作者、平台账号与开源许可证", Icons.Default.Info)
 )
 

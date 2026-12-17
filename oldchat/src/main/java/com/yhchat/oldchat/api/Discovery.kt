@@ -47,6 +47,17 @@ internal suspend fun OldAccess.catalog(kind: Catalog, args: JSONObject): Batch =
         Catalog.Emoji -> text("cover_url").ifBlank { text("media_url") }
     }
     val urls = api.avatars(s, rows.map { it.preview() }.filter(String::isNotBlank))
+    val category = when (kind) {
+        Catalog.Emoji -> "stickers"
+        Catalog.Groups -> "avatars"
+        Catalog.Apps -> null
+    }
+    if (category != null) {
+        for (url in urls.values.filter(String::isNotBlank).distinct()) {
+            try { s.cache.resources.noteUsage(url, category) }
+            catch (_: java.io.IOException) { }
+        }
+    }
     val entries = rows.mapNotNull { row ->
         val id = when (kind) {
             Catalog.Groups -> row.optLong("chat_id").takeIf { it > 0 }?.toString()
@@ -88,6 +99,8 @@ private fun OldChatApi.original(s: Session, item: Entry): File {
     val ref = item.media
     val url = avatars(s, listOf(ref))[ref].orEmpty()
     require(url.isNotBlank()) { "未获取到表情地址" }
+    try { disk.noteUsage(url, "stickers") }
+    catch (_: java.io.IOException) { }
     return disk.load(url, 16L * 1024 * 1024).file
 }
 
@@ -103,9 +116,11 @@ internal suspend fun OldAccess.setFavorite(item: Entry, add: Boolean) = run { ap
     val store = s.cache.store
     if (add) {
         val original = api.original(s, item)
-        original.sticker()
-        store.save(favoriteKey(item.id), JSONObject(item.raw.toString()).put("asset", original.name)
-            .put("id", item.id).put("name", item.name).put("saved", System.currentTimeMillis()))
+        s.cache.resources.withCachedAsset(original) {
+            original.sticker()
+            store.save(favoriteKey(item.id), JSONObject(item.raw.toString()).put("asset", original.name)
+                .put("id", item.id).put("name", item.name).put("saved", System.currentTimeMillis()))
+        }
     } else store.remove(favoriteKey(item.id))
 }
 

@@ -16,6 +16,8 @@ import okio.source
  * 支持多种图片格式包括 GIF、AVIF、WEBP、SVG 等
  */
 object ImageUtils {
+    private const val CACHE_CATEGORY_HEADER = "X-Oldchat-Cache-Category"
+
     internal fun install(context: Context) {
         coil.Coil.setImageLoader(createImageLoader(context.applicationContext))
     }
@@ -64,8 +66,13 @@ object ImageUtils {
             .okHttpClient {
                 okhttp3.OkHttpClient.Builder()
                     .addInterceptor { chain ->
-                        val request = chain.request()
+                        val category = chain.request().header(CACHE_CATEGORY_HEADER)
+                        val request = chain.request().newBuilder().removeHeader(CACHE_CATEGORY_HEADER).build()
                         if (resources == null || MediaCache.active !== resources) throw java.io.IOException("旧聊账号已切换")
+                        if (category in setOf("images", "avatars", "stickers")) {
+                            try { resources.noteUsage(request.url.toString(), checkNotNull(category)) }
+                            catch (_: java.io.IOException) { }
+                        }
                         val asset = resources.load(request.url.toString())
                         val body = object : okhttp3.ResponseBody() {
                             private val stream = asset.file.source().buffer()
@@ -97,6 +104,7 @@ object ImageUtils {
         }
         val builder = ImageRequest.Builder(context)
             .data(url)
+            .setHeader(CACHE_CATEGORY_HEADER, "stickers")
             .allowHardware(enableHardware && context !is ImageExportContext)
             .crossfade(context !is ImageExportContext)
             .listener((context as? ImageExportContext)?.imageExportListener)
@@ -126,6 +134,7 @@ object ImageUtils {
         }
         val builder = ImageRequest.Builder(context)
             .data(url)
+            .setHeader(CACHE_CATEGORY_HEADER, "images")
             .allowHardware(enableHardware && context !is ImageExportContext)
             .crossfade(context !is ImageExportContext)
             .listener((context as? ImageExportContext)?.imageExportListener)
@@ -155,6 +164,7 @@ object ImageUtils {
         }
         val builder = ImageRequest.Builder(context)
             .data(url)
+            .setHeader(CACHE_CATEGORY_HEADER, "avatars")
             .allowHardware(enableHardware && context !is ImageExportContext)
             .crossfade(context !is ImageExportContext)
             .listener((context as? ImageExportContext)?.imageExportListener)
