@@ -8,7 +8,7 @@ import androidx.activity.result.contract.ActivityResultContract
 
 internal data class AvatarEditRequest(val owner: String, val image: Uri)
 
-/** A picked image is edited locally; uploading starts only after the user saves the result. */
+/** Uploading starts after the user accepts a crop or chooses to upload the original. */
 internal class AvatarEditContract : ActivityResultContract<AvatarEditRequest, Uri?>() {
     override fun createIntent(context: Context, input: AvatarEditRequest): Intent =
         context.destination<AvatarEditActivity>(input.owner).setData(input.image)

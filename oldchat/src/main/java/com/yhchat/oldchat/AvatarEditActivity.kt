@@ -56,6 +56,12 @@ class AvatarEditActivity : AccountActivity() {
             catch (e: Exception) { problem = e.message ?: "图片无法读取，请重新选择" }
             finally { loading = false }
         }
+        fun uploadOriginal() {
+            if (saving || source == null) return
+            saving = true
+            setResult(RESULT_OK, Intent().setData(source).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            finish()
+        }
         fun save() {
             if (saving || loading) return
             val snapshot = try { editor?.snapshot() ?: error("图片尚未准备好") }
@@ -74,7 +80,10 @@ class AvatarEditActivity : AccountActivity() {
         Scaffold(topBar = {
             TopAppBar(title = { Text("编辑头像") }, navigationIcon = {
                 IconButton(onClick = { if (!saving) finish() }, enabled = !saving) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "取消") }
-            }, actions = { TextButton(onClick = { save() }, enabled = bitmap != null && !loading && !saving) { Text("使用头像") } })
+            }, actions = {
+                TextButton(onClick = { uploadOriginal() }, enabled = source != null && !saving) { Text("直接上传") }
+                TextButton(onClick = { save() }, enabled = bitmap != null && !loading && !saving) { Text("使用头像") }
+            })
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
