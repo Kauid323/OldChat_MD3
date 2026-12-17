@@ -112,7 +112,9 @@ fun ChatInputBar(
     chatType: Long = 1L, // 聊天类型：1-用户，2-群聊，3-机器人
     innerBlurModifier: Modifier = Modifier,
     basicActionsOnly: Boolean = false,
-    onVoiceAttachment: ((android.net.Uri) -> Unit)? = null
+    onVoiceAttachment: ((android.net.Uri) -> Unit)? = null,
+    onRedPacketClick: (() -> Unit)? = null,
+    onContactCardClick: (() -> Unit)? = null
 ) {
     val ctx = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -561,6 +563,8 @@ fun ChatInputBar(
                     onVideoClick?.invoke()
                     showAttachMenu = false
                 },
+                onRedPacketClick = onRedPacketClick?.let { action -> { showAttachMenu = false; action() } },
+                onContactCardClick = onContactCardClick?.let { action -> { showAttachMenu = false; action() } },
             )
 
             if (showExpandedEditor) {

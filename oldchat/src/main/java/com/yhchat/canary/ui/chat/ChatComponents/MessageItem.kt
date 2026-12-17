@@ -201,7 +201,8 @@ fun MessageItem(
     swipeToQuoteDirection: SwipeToQuoteDirection = SwipeToQuoteDirection.BOTH,
     swipeMessageAction: SwipeMessageAction = SwipeMessageAction.QUOTE,
     /** 点击 .splitfiles 分块清单文件的回调 */
-    onSplitFileClick: (String, String) -> Unit = { _, _ -> }
+    onSplitFileClick: (String, String) -> Unit = { _, _ -> },
+    senderOnline: Boolean = false
 ) {
     val context = LocalContext.current
     val formattedTimestamp = remember(message.sendTime) { formatTimestamp(message.sendTime) }
@@ -410,6 +411,7 @@ fun MessageItem(
         horizontalArrangement = if (isMyMessage) Arrangement.End else Arrangement.Start
     ) {
         if (!isMyMessage) {
+            Box {
             AsyncImage(
                 model = ImageUtils.createAvatarImageRequest(
                     context = LocalContext.current,
@@ -426,6 +428,8 @@ fun MessageItem(
                     ),
                 contentScale = ContentScale.Crop
             )
+            com.yhchat.canary.ui.components.OnlineIndicator(senderOnline, Modifier.align(Alignment.BottomEnd))
+            }
             Spacer(modifier = Modifier.width(8.dp))
         }
 
@@ -594,6 +598,7 @@ fun MessageItem(
                 key = AvatarFramePrefsKey,
                 defaultValue = true
             )
+            Box {
             FramedAvatar(
                 avatarSize = 40.dp,
                 showFrame = showAvatarFrame,
@@ -614,6 +619,8 @@ fun MessageItem(
                         .clip(CircleShape),
                     contentScale = ContentScale.Crop
                 )
+            }
+            com.yhchat.canary.ui.components.OnlineIndicator(senderOnline, Modifier.align(Alignment.BottomEnd))
             }
         }
         }
@@ -922,7 +929,8 @@ fun AnimatedMessageItem(
     swipeToQuoteDirection: SwipeToQuoteDirection = SwipeToQuoteDirection.BOTH,
     swipeMessageAction: SwipeMessageAction = SwipeMessageAction.QUOTE,
     /** 点击 .splitfiles 分块清单文件的回调 */
-    onSplitFileClick: (String, String) -> Unit = { _, _ -> }
+    onSplitFileClick: (String, String) -> Unit = { _, _ -> },
+    senderOnline: Boolean = false
 ) {
     // Save the consumed entrance with the keyed lazy item so scrolling back to it
     // cannot replay the insertion. The list decides which arrivals are new.
@@ -993,6 +1001,7 @@ fun AnimatedMessageItem(
                     swipeToQuoteDirection = swipeToQuoteDirection,
                     swipeMessageAction = swipeMessageAction,
                     onSplitFileClick = onSplitFileClick,
+                    senderOnline = senderOnline,
                 )
             }
         }

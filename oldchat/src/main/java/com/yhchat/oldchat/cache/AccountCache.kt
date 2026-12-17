@@ -341,6 +341,11 @@ internal class AccountCache(
         }
         when {
             method.startsWith("moments.") -> changeMoment(method, p, result)
+            method == "redpacket.send" -> {
+                dirty("dialogs"); dirty("history/$chat"); clearFolder("queries/$chat")
+                dirty("me")
+                profileRevision++
+            }
             method == "messages.send" -> {
                 dirty("dialogs"); dirty("history/$chat"); clearFolder("queries/$chat")
                 if (p.optInt("type") == 4) newFile(chat)

@@ -38,12 +38,12 @@ internal data class AvatarCardColors(val container: Color, val onContainer: Colo
 @Composable
 internal fun rememberAvatarCardColors(account: String, avatarUrl: String, dark: Boolean): State<AvatarCardColors?> {
     val context = LocalContext.current
-    // A new state immediately drops the previous account/avatar's colors. Effect-key changes
-    // alone would retain produceState's old value until the replacement image finished loading.
-    return key(context, account, avatarUrl, dark) {
-        produceState<AvatarCardColors?>(initialValue = null) {
+    // Reset across accounts/themes. While a replacement avatar loads, retain this account's
+    // previous palette so the card transitions once, directly to the newly computed colors.
+    return key(context, account, dark) {
+        produceState<AvatarCardColors?>(initialValue = null, key1 = avatarUrl) {
             // A blank URL is the app's default AccountCircle avatar: keep the system scheme.
-            if (avatarUrl.isBlank()) return@produceState
+            if (avatarUrl.isBlank()) { value = null; return@produceState }
             value = try {
                 withTimeoutOrNull(10_000L) {
                     val image = withContext(Dispatchers.IO) {

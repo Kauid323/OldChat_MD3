@@ -62,7 +62,8 @@ fun ChatTopAppBar(
     onRefreshClick: () -> Unit,
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
-    onProviderDetails: () -> Unit
+    onProviderDetails: () -> Unit,
+    online: Boolean = false
 ) {
     val context = LocalContext.current
     val safeChatName = chatName.ifBlank { "聊天" }
@@ -102,6 +103,7 @@ fun ChatTopAppBar(
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box {
                 AsyncImage(
                     model = avatarModel,
                     contentDescription = "会话头像",
@@ -111,6 +113,8 @@ fun ChatTopAppBar(
                     contentScale = ContentScale.Crop,
                     error = painterResource(id = com.yhchat.oldchat.R.drawable.ic_person)
                 )
+                com.yhchat.canary.ui.components.OnlineIndicator(online && chatType == 1, Modifier.align(Alignment.BottomEnd))
+                }
 
                 Spacer(modifier = Modifier.width(10.dp))
 

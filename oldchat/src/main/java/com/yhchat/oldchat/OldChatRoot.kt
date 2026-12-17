@@ -157,6 +157,7 @@ private fun DirectoryState.Directory(provider: ChatProvider, account: String, co
     var reload by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
+    val onlineUsers by provider.onlineUsers.collectAsStateWithLifecycle()
     suspend fun fetchDirectory() {
         if (contacts) { people = provider.contacts(account); hasPeople = true }
         else { dialogs = provider.conversations(account); hasDialogs = true }
@@ -254,7 +255,8 @@ private fun DirectoryState.Directory(provider: ChatProvider, account: String, co
                 }
                 items(filtered, key = { it.chatId }, contentType = { "conversation" }) { row ->
                     Box(Modifier.animateItem()) {
-                        ConversationItem(row, onClick = { open(row.chatId, row.chatType, row.name, row.avatarUrl) }, onLongClick = { selected = row })
+                        ConversationItem(row, onClick = { open(row.chatId, row.chatType, row.name, row.avatarUrl) }, onLongClick = { selected = row },
+                            online = row.chatType == 1 && row.peerId in onlineUsers)
                     }
                 }
             }

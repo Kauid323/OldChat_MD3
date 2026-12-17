@@ -23,7 +23,9 @@ data class Conversation(
     val doNotDisturb: Int? = null, // 免打扰，1表示开启
     val timestamp: Long, // 秒级时间戳
     val certificationLevel: Int? = null, // 认证，1是官方，2是地区
-    @Transient val displayTag: MessageTag? = null
+    @Transient val displayTag: MessageTag? = null,
+    /** Account-qualified direct peer ID; groups do not have a single presence owner. */
+    val peerId: String? = null
 )
 
 data class ChatMessage(

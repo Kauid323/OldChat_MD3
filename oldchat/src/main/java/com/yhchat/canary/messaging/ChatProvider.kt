@@ -27,6 +27,10 @@ interface ChatProvider {
     fun access(owner: String): com.yhchat.oldchat.api.OldAccess
     val account: StateFlow<String?>
     val connectionOnline: StateFlow<Boolean>
+    /** Authoritative live presence only, keyed by account-qualified user ID. Empty while disconnected. */
+    val onlineUsers: StateFlow<Set<String>>
+    /** Independent from history invalidations; typing pulses must not refetch message history. */
+    val typingParticipants: StateFlow<Map<String, List<TypingParticipant>>>
     fun updates(target: String): kotlinx.coroutines.flow.Flow<Unit>
     suspend fun typing(chat: String, on: Boolean)
     /** Current local typing snapshot; null when nobody is typing. Never performs IO. */

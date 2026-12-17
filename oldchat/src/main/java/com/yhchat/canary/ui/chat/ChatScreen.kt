@@ -103,6 +103,13 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     val useProvider = viewModel.usesProvider(chatId)
+    val cardSender = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) viewModel.refreshLatestMessages()
+    }
+    val onlineUsers by viewModel.onlineUsers.collectAsStateWithLifecycle()
+    val typingByChat by viewModel.typingParticipants.collectAsStateWithLifecycle()
+    var peerId by remember(chatId) { mutableStateOf<String?>(null) }
+    var lastLocalEdit by remember(chatId) { mutableLongStateOf(0L) }
     val groupDetails = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK &&
             result.data?.getStringExtra(ChatDetailsActivity.EXTRA_GROUP_ID) == chatId
@@ -358,6 +365,22 @@ fun ChatScreen(
         owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             viewModel.setChatVisible(chatId, true)
             try {
+            launch {
+                try { peerId = viewModel.peerForChat(chatId) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { }
+            }
+            launch {
+                var lastPulse = 0L
+                while (true) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (inputText.isNotBlank() && lastLocalEdit > 0L && now - lastLocalEdit < 5000L && now - lastPulse >= 4000L) {
+                        lastPulse = now
+                        viewModel.sendTyping(chatId)
+                    }
+                    delay(1000)
+                }
+            }
             launch { viewModel.observeGroupRoles(chatId, chatType) }
             viewModel.observeProvider(chatId, chatType) {
                 listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
@@ -770,6 +793,7 @@ fun ChatScreen(
                         val itemModifier = Modifier.fillMaxWidth()
 
                         AnimatedMessageItem(
+                            senderOnline = message.sender.chatId in onlineUsers,
                             message = message,
                             isMyMessage = isMyMessage,
                             conversationChatType = chatType,
@@ -1072,15 +1096,24 @@ fun ChatScreen(
                 }
             }
 
+            com.yhchat.canary.ui.components.TypingIndicator(typingByChat[chatId].orEmpty())
         // 底部输入栏
             ChatInputBar(
                 basicActionsOnly = useProvider,
                 expressionAccess = remember(chatId, useProvider) { if (useProvider) viewModel.detailAccess(chatId) else null },
                 onStickerSent = { viewModel.refreshLatestMessages() },
                 onVoiceAttachment = if (useProvider) ({ uri -> viewModel.sendVoiceAttachment(chatId, uri) }) else null,
+                onRedPacketClick = if (useProvider) ({
+                    cardSender.launch(context.destination<com.yhchat.oldchat.SendRedPacketActivity>(userId)
+                        .putExtra("chat", chatId).putExtra("type", chatType).putExtra("name", chatName))
+                }) else null,
+                onContactCardClick = if (useProvider) ({
+                    cardSender.launch(context.destination<com.yhchat.oldchat.SendContactCardActivity>(userId)
+                        .putExtra("chat", chatId).putExtra("type", chatType).putExtra("name", chatName))
+                }) else null,
                 innerBlurModifier = inputInnerBlurModifier,
                 text = inputText,
-                onTextChange = { inputText = it },
+                onTextChange = { inputText = it; lastLocalEdit = android.os.SystemClock.elapsedRealtime() },
                 onSendMessage = {
                     if (inputText.isNotEmpty() || isSendTextAllowEmptySetting) {
                         val messageText = inputText
@@ -1198,6 +1231,9 @@ fun ChatScreen(
                         chatType = chatType,
                         chatName = chatName,
                         avatarUrl = chatAvatarUrl,
+                        online = chatType == 1 && (peerId in onlineUsers || messages.any {
+                            it.direction != "right" && it.sender.chatId in onlineUsers
+                        }),
                         onProviderDetails = {
                             if (chatType == 2) {
                                 groupDetails.launch(ChatDetailsActivity.group(context, userId, chatId, chatName))

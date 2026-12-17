@@ -6,6 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import com.yhchat.oldchat.cache.*
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.foundation.layout.*
@@ -24,6 +27,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
 import com.yhchat.canary.messaging.ChatProvider
+import com.yhchat.oldchat.AvatarEditContract
+import com.yhchat.oldchat.AvatarEditRequest
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -111,16 +116,27 @@ internal fun AccountPanelState.OldAccountPanel(provider: ChatProvider, account: 
     val user = data.optJSONObject("user") ?: data
     fun field(key: String) = data.text(key).ifBlank { user.text(key) }.ifBlank { "—" }
     val checked = data.optBoolean("checked_in_today", user.optBoolean("checked_in_today"))
-    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { photo ->
+    val avatarEditor = rememberLauncherForActivityResult(AvatarEditContract()) { photo ->
         if (photo != null) perform { provider.editProfile(account, null, null, photo); "头像已更新" }
+    }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { photo ->
+        if (photo != null) avatarEditor.launch(AvatarEditRequest(account, photo))
     }
     val baseColors = MaterialTheme.colorScheme
     // Follow the applied theme, including its explicit light/dark override.
     val avatarColors by rememberAvatarCardColors(account, avatar, baseColors.surface.luminance() < 0.5f)
+    // Key by account so a new login never briefly displays another user's palette.
+    val animatedColors = key(account) {
+        val container by animateColorAsState(avatarColors?.container ?: baseColors.primaryContainer,
+            animationSpec = tween(550, easing = FastOutSlowInEasing), label = "avatarCardContainer")
+        val content by animateColorAsState(avatarColors?.onContainer ?: baseColors.onPrimaryContainer,
+            animationSpec = tween(550, easing = FastOutSlowInEasing), label = "avatarCardContent")
+        container to content
+    }
     Surface(onClick = profile, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         shape = MaterialTheme.shapes.extraLarge,
-        color = avatarColors?.container ?: baseColors.primaryContainer,
-        contentColor = avatarColors?.onContainer ?: baseColors.onPrimaryContainer) {
+        color = animatedColors.first,
+        contentColor = animatedColors.second) {
         Column(Modifier.animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Crossfade(avatar, label = "profileAvatar") { url ->
@@ -152,7 +168,7 @@ internal fun AccountPanelState.OldAccountPanel(provider: ChatProvider, account: 
     shortcuts()
     SettingsGroup("个人资料", listOf(
         { SettingsItemCell(Icons.Default.Edit, "昵称与签名", user.text("bio").ifBlank { "编辑个人资料" }, { if (!busy) editing = true }) },
-        { SettingsItemCell(Icons.Default.AccountCircle, "更换头像", "从相册选择个人头像", { if (!busy) avatarPicker.launch("image/*") }) },
+        { SettingsItemCell(Icons.Default.AccountCircle, "更换头像", "选择图片后自由裁切、旋转和缩放", { if (!busy) avatarPicker.launch("image/*") }) },
         { SettingsItemCell(Icons.Default.Photo, "朋友圈封面", "从相册选择个人主页封面", { if (!busy) picker.launch("image/*") }) },
         { SettingsItemCell(Icons.Default.Badge, "修改旧聊号", "当前 UID ${field("uid_code")} · 每 30 天可修改一次", { if (!busy) uid = "" }) },
         { SettingsItemCell(Icons.Default.MilitaryTech, "我的称号", user.text("title").ifBlank { "查看和佩戴已获得的称号" }, {

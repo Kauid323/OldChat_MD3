@@ -22,6 +22,9 @@
         <activity android:name="com.yhchat.oldchat.RedPacketActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.MiniAppMessageActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.ContactCardActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.SendRedPacketActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.SendContactCardActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.AvatarEditActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.MiniStoreActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.miniapp.MiniMomentsActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.miniapp.MiniImageActivity" android:exported="false" />

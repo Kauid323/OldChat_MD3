@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.ContactPage
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Settings
@@ -140,7 +142,9 @@ fun AttachmentMenu(
     onA2UiClick: (() -> Unit)? = null,
     defaultMessageType: Int = 1,
     onDefaultMessageTypeChange: ((Int) -> Unit)? = null,
-    selectedMessageType: Int = 1
+    selectedMessageType: Int = 1,
+    onRedPacketClick: (() -> Unit)? = null,
+    onContactCardClick: (() -> Unit)? = null
 ) {
     if (!expanded) return
 
@@ -192,8 +196,12 @@ fun AttachmentMenu(
                                 "文件",
                                 Icons.Default.AttachFile,
                                 onClick = { onFileClick?.invoke() },
-                                showDivider = false
+                                showDivider = onRedPacketClick != null || onContactCardClick != null
                             )
+                            if (onRedPacketClick != null) AttachmentSheetRow("红包", Icons.Default.CardGiftcard,
+                                onClick = onRedPacketClick, showDivider = onContactCardClick != null)
+                            if (onContactCardClick != null) AttachmentSheetRow("名片", Icons.Default.ContactPage,
+                                onClick = onContactCardClick, showDivider = false)
                         }
                     }
                 }

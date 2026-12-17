@@ -48,6 +48,19 @@ class ChatViewModel @Inject constructor(
     private val state = MutableStateFlow(ChatUiState())
     val uiState = state.asStateFlow()
     val providerAccount = provider.account
+    val onlineUsers = provider.onlineUsers
+    val typingParticipants = provider.typingParticipants
+    suspend fun sendTyping(chatId: String) {
+        val chat = current?.takeIf { it.id == chatId && it.active() } ?: return
+        try { provider.typing(chat.id, true) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* An ephemeral hint must not fail message composition. */ }
+    }
+    suspend fun peerForChat(chatId: String): String? {
+        val chat = current?.takeIf { it.id == chatId && it.type == 1 && it.active() } ?: return null
+        val peer = provider.conversations(chat.user).firstOrNull { it.chatId == chatId }?.peerId
+        return peer.takeIf { chat.active() }
+    }
     fun usesProvider(chatId: String) = provider.owns(chatId)
     fun detailAccess(chat: String) = provider.access(chat)
 

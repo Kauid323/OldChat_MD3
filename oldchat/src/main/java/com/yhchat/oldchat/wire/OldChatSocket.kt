@@ -83,7 +83,7 @@ class OldChatSocket {
                             ready.complete(Unit)
                         }
                         "error" -> throw RpcException(frame.optString("err"), "旧聊实时连接失败")
-                        "upd", "msg", "msg_edit", "msg_delete", "chat", "typing" -> Unit
+                        "upd", "msg", "msg_edit", "msg_delete", "chat", "typing", "presence", "presence_batch" -> Unit
                         else -> return
                     }
                     if (ready.isCompleted && trySend(frame).isFailure) close()

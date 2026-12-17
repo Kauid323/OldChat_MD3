@@ -26,6 +26,8 @@ import com.yhchat.oldchat.api.Quote
 import com.yhchat.oldchat.api.Message
 import com.yhchat.oldchat.api.groupRoles
 import com.yhchat.oldchat.api.rows
+import com.yhchat.oldchat.api.avatarRef
+import com.yhchat.oldchat.api.name as profileName
 import org.json.JSONObject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -71,9 +73,13 @@ internal class OldChatProvider(
         connection != null && connection === current
     }.stateIn(providerScope, SharingStarted.Eagerly, false)
     private class Update(val owner: Session, val chat: Long?)
-    private class TypingUser(val name: String, val expires: Long, val group: Boolean)
+    private class TypingUser(var name: String, val expires: Long, val group: Boolean, var avatarUrl: String = "")
     private val typingLock = Any()
     private val typingUsers = linkedMapOf<String, LinkedHashMap<Long, TypingUser>>()
+    private val liveOnlineUsers = MutableStateFlow<Set<String>>(emptySet())
+    override val onlineUsers = liveOnlineUsers.asStateFlow()
+    private val liveTypingParticipants = MutableStateFlow<Map<String, List<TypingParticipant>>>(emptyMap())
+    override val typingParticipants = liveTypingParticipants.asStateFlow()
     private val typingUpdates = MutableSharedFlow<Update>(extraBufferCapacity = 32)
     @Volatile private var activeChat: String? = null
     private class ActiveRead(val owner: Session, val chat: String) {
@@ -106,6 +112,7 @@ internal class OldChatProvider(
                     if (notify && session === current) notifications.receivedFrame(current.key, current.userId, frame, current.cache.store)
                 }
                 updateTyping(current, frame)
+                updatePresence(current, frame)
                 if (notify) readActiveIncoming(current, frame)
             }
             launch {
@@ -174,7 +181,7 @@ internal class OldChatProvider(
                             val chat = frame.optLong("chat_id").takeIf { it > 0 && frame.optString("type") != "upd" }
                             connected.value = current
                             backoff = 1_000L
-                            send(Update(current, chat))
+                            if (frame.optString("type") !in setOf("typing", "presence", "presence_batch")) send(Update(current, chat))
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -184,6 +191,7 @@ internal class OldChatProvider(
                         // Disk/network failure: reconnect from the durable cursor instead of losing the receiver.
                     } finally {
                         connected.compareAndSet(current, null)
+                        clearRealtime(current)
                     }
                     delay(backoff)
                     backoff = (backoff * 2).coerceAtMost(30_000L)
@@ -191,6 +199,7 @@ internal class OldChatProvider(
             } finally {
                 syncRequests.close()
                 connected.compareAndSet(current, null)
+                clearRealtime(current)
             }
         }
     }.shareIn(providerScope, SharingStarted.WhileSubscribed(1_500L))
@@ -241,8 +250,9 @@ internal class OldChatProvider(
         if (!validChat(current, chat)) return@synchronized null
         val users = typingUsers[chat] ?: return@synchronized null
         val now = SystemClock.elapsedRealtime()
-        users.entries.removeAll { it.value.expires <= now }
-        if (users.isEmpty()) { typingUsers.remove(chat); return@synchronized null }
+        val expired = users.entries.removeAll { it.value.expires <= now }
+        if (users.isEmpty()) { typingUsers.remove(chat); publishTypingLocked(); return@synchronized null }
+        if (expired) publishTypingLocked()
         val active = users.values.toList()
         if (!active.first().group) "对方正在输入" else when (active.size) {
             1 -> "${active[0].name} 正在输入"
@@ -327,6 +337,65 @@ internal class OldChatProvider(
         require(validChat(current, chat)) { "旧聊账号或会话无效" }
     }
 
+    /** All these snapshots are ephemeral. Never infer a green dot from cached friends/messages. */
+    private fun updatePresence(current: Session, frame: JSONObject) = synchronized(typingLock) {
+        if (session !== current) return@synchronized
+        val type = frame.optString("type")
+        val presences = when (type) {
+            "hello_ok" -> frame.optJSONArray("friend_presences")
+            "presence_batch" -> frame.optJSONArray("presences")
+            else -> null
+        }
+        val ids = when (type) {
+            "hello_ok" -> frame.optJSONArray("online_friends")
+            "presence_batch" -> frame.optJSONArray("online_ids")
+            else -> null
+        }
+        fun online(row: JSONObject, default: Boolean): Boolean {
+            val present = row.optBoolean("online", default)
+            val status = row.optString("status", if (present) "online" else "offline").trim().lowercase()
+            return present && status !in setOf("offline", "invisible", "busy")
+        }
+        when (type) {
+            "presence" -> {
+                val id = frame.optLong("user_id").takeIf { it > 0 } ?: return@synchronized
+                val key = "oldchat:$id"
+                liveOnlineUsers.value = if (online(frame, false)) liveOnlineUsers.value + key else liveOnlineUsers.value - key
+            }
+            "hello_ok", "presence_batch" -> {
+                if (type == "presence_batch" && presences == null && ids == null) return@synchronized
+                val next = linkedSetOf<String>()
+                if (presences != null) for (index in 0 until presences.length()) {
+                    val row = presences.optJSONObject(index) ?: continue
+                    val id = row.optLong("user_id")
+                    if (id > 0 && online(row, true)) next += "oldchat:$id"
+                } else if (ids != null) for (index in 0 until ids.length()) {
+                    val id = ids.optLong(index)
+                    if (id > 0) next += "oldchat:$id"
+                }
+                liveOnlineUsers.value = next
+            }
+            else -> Unit
+        }
+    }
+
+    private fun publishTypingLocked() {
+        val now = SystemClock.elapsedRealtime()
+        liveTypingParticipants.value = typingUsers.mapNotNull { (chat, users) ->
+            val visible = users.entries.filter { it.value.expires > now }.map { (uid, user) ->
+                TypingParticipant("oldchat:$uid", user.name, user.avatarUrl)
+            }
+            if (visible.isEmpty()) null else chat to visible
+        }.toMap()
+    }
+
+    private fun clearRealtime(current: Session) = synchronized(typingLock) {
+        if (session !== current) return@synchronized
+        liveOnlineUsers.value = emptySet()
+        typingUsers.clear()
+        publishTypingLocked()
+    }
+
     private fun updateTyping(current: Session, frame: JSONObject) {
         val chat = frame.optLong("chat_id")
         if (frame.optString("type") == "typing") {
@@ -353,31 +422,63 @@ internal class OldChatProvider(
                 if (typingUsers.size >= 64 && key !in typingUsers) typingUsers.remove(typingUsers.keys.first())
                 val users = typingUsers.getOrPut(key) { linkedMapOf() }
                 if (users.size >= 32 && uid !in users) users.remove(users.keys.first())
+                users[uid]?.let { previous ->
+                    record.avatarUrl = previous.avatarUrl
+                    if (name == uid.toString()) record.name = previous.name
+                }
                 users[uid] = record
+                publishTypingLocked()
             }
-            typingUpdates.tryEmit(Update(current, chat))
+            // Avatar resolution must not block processing subsequent WS frames. Publish identity
+            // immediately, then enrich only if this exact typing pulse still owns the record.
+            providerScope.launch {
+                try {
+                    if (session !== current) return@launch
+                    // Group typing pulses carry only IDs. Resolve missing metadata through the
+                    // same account-scoped profile cache as normal user detail reads.
+                    val details = user ?: current.api.rpc.call("users.profile", JSONObject().put("user_id", uid), current.token)
+                        .let { it.optJSONObject("user") ?: it }
+                        .takeIf { it.optLong("user_id", it.optLong("uid")) == uid }
+                    val ref = details?.avatarRef().orEmpty()
+                    val avatar = if (ref.isBlank()) "" else current.api.avatars(current, listOf(ref))[ref].orEmpty()
+                    synchronized(typingLock) {
+                        if (session === current && typingUsers[key]?.get(uid) === record && record.expires > SystemClock.elapsedRealtime()) {
+                            if (name == uid.toString()) record.name = details?.profileName().orEmpty().ifBlank { name }.take(80)
+                            record.avatarUrl = avatar
+                            publishTypingLocked()
+                        }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Placeholder avatar remains; presence is never guessed. */ }
+            }
             providerScope.launch {
                 delay(9500)
-                val expired = synchronized(typingLock) {
+                synchronized(typingLock) {
                     val users = typingUsers[key]
                     if (session === current && users != null && users[uid] === record) {
                         users.remove(uid)
                         if (users.isEmpty()) typingUsers.remove(key)
+                        publishTypingLocked()
                         true
                     } else false
                 }
-                if (expired) typingUpdates.tryEmit(Update(current, chat))
             }
         } else {
             fun clear(id: Long, message: JSONObject?) {
                 if (id <= 0 || message == null) return
                 val uid = message.optLong("sender_id")
-                val changed = synchronized(typingLock) {
-                    if (session !== current) false else typingUsers["${current.key}:$id"]?.remove(uid) != null
+                synchronized(typingLock) {
+                    if (session !== current) false else {
+                        val removed = typingUsers["${current.key}:$id"]?.remove(uid) != null
+                        if (removed) publishTypingLocked()
+                        removed
+                    }
                 }
-                if (changed) typingUpdates.tryEmit(Update(current, id))
             }
-            if (frame.optString("type") == "msg") clear(chat, frame.optJSONObject("message"))
+            if (frame.optString("type") == "msg") {
+                val message = frame.optJSONObject("message")
+                clear(chat.takeIf { it > 0 } ?: message?.optLong("chat_id") ?: 0L, message)
+            }
             if (frame.optString("type") == "upd") for (event in frame.rows("events")) {
                 if (event.optInt("kind") != 1) continue
                 val message = event.optJSONObject("payload")?.optJSONObject("message")
@@ -410,6 +511,8 @@ internal class OldChatProvider(
         com.yhchat.oldchat.home.ImageUtils.install(context)
         synchronized(typingLock) {
             typingUsers.clear()
+            liveOnlineUsers.value = emptySet()
+            liveTypingParticipants.value = emptyMap()
             activeChat = null
             activeRead = null
             sessions.value = value
@@ -521,7 +624,8 @@ internal class OldChatProvider(
                 displayTag = peer?.takeIf { it.title.isNotBlank() }?.let {
                     com.yhchat.canary.data.model.MessageTag(it.id, it.title, it.color)
                 },
-                doNotDisturb = if (dialog.muted) 1 else 0)
+                doNotDisturb = if (dialog.muted) 1 else 0,
+                peerId = if (dialog.group) null else (dialog.peer.takeIf { it > 0 } ?: peer?.id)?.let { "oldchat:$it" })
         }
     }
 

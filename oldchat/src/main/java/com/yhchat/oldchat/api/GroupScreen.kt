@@ -14,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.yhchat.oldchat.GroupFilesActivity
+import com.yhchat.oldchat.AvatarEditContract
+import com.yhchat.oldchat.AvatarEditRequest
 import com.yhchat.oldchat.destination
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -114,13 +116,16 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
         message = "已保存"
         reload()
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val avatarEditor = rememberLauncherForActivityResult(AvatarEditContract()) { uri ->
         if (uri != null) execute {
             val id = access.upload(uri).toLong()
             access.call("chats.updateGroup", params().put("avatar_media_id", id).put("avatar_url", "ocmedia://pub/$id/orig"))
             message = "群头像已更新"
             reload()
         }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) avatarEditor.launch(AvatarEditRequest(owner, uri))
     }
     val membersLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         execute { reload() }

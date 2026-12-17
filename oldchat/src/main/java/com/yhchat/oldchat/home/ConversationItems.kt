@@ -33,7 +33,8 @@ fun ConversationItem(
     isSticky: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    online: Boolean = false
 ) {
     val previewLines = 1
     val avatarUrl72 = conversation.avatarUrl
@@ -108,6 +109,7 @@ fun ConversationItem(
                         error = painterResource(id = com.yhchat.oldchat.R.drawable.ic_person)
                     )
 
+                    com.yhchat.canary.ui.components.OnlineIndicator(online, Modifier.align(Alignment.BottomEnd))
                     // 未读消息徽章
                     UnreadBadge(
                         count = conversation.unreadMessage,
