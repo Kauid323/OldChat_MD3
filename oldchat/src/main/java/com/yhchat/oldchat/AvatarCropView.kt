@@ -27,7 +27,7 @@ internal class AvatarCropView(context: Context) : View(context) {
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); strokeWidth = resources.displayMetrics.density }
     private val density = resources.displayMetrics.density
     private var zoom = 1f
-    private var rotation = 0f
+    private var imageRotation = 0f
     private var panX = 0f
     private var panY = 0f
     private var layoutScale = 0f
@@ -48,7 +48,7 @@ internal class AvatarCropView(context: Context) : View(context) {
             panX += (centerX - detector.focusX) * (ratio - 1f)
             panY += (centerY - detector.focusY) * (ratio - 1f)
             zoom = next
-            onTransform(zoom, rotation)
+            onTransform(zoom, imageRotation)
             invalidate()
             return true
         }
@@ -75,21 +75,21 @@ internal class AvatarCropView(context: Context) : View(context) {
         panX += (width / 2f + panX - crop.centerX()) * (ratio - 1f)
         panY += (height / 2f + panY - crop.centerY()) * (ratio - 1f)
         zoom = next
-        onTransform(zoom, rotation)
+        onTransform(zoom, imageRotation)
         invalidate()
     }
 
-    fun setRotation(value: Float) {
-        rotation = value.coerceIn(-180f, 180f)
-        onTransform(zoom, rotation)
+    fun setImageRotation(value: Float) {
+        imageRotation = value.coerceIn(-180f, 180f)
+        onTransform(zoom, imageRotation)
         invalidate()
     }
 
     fun reset() {
-        zoom = 1f; rotation = 0f; panX = 0f; panY = 0f
+        zoom = 1f; imageRotation = 0f; panX = 0f; panY = 0f
         layoutScale = defaultFitScale(width, height)
         resetCrop()
-        onTransform(zoom, rotation)
+        onTransform(zoom, imageRotation)
         invalidate()
     }
 
@@ -114,7 +114,7 @@ internal class AvatarCropView(context: Context) : View(context) {
         return Matrix().apply {
             postTranslate(-bitmap.width / 2f, -bitmap.height / 2f)
             postScale(fitScale() * zoom, fitScale() * zoom)
-            postRotate(rotation)
+            postRotate(imageRotation)
             postTranslate(width / 2f + panX, height / 2f + panY)
         }
     }
@@ -222,7 +222,7 @@ internal class AvatarCropView(context: Context) : View(context) {
         val scale = fitScale()
         putFloatArray("crop", floatArrayOf((crop.left - width / 2f) / scale, (crop.top - height / 2f) / scale,
             (crop.right - width / 2f) / scale, (crop.bottom - height / 2f) / scale))
-        putFloat("zoom", zoom); putFloat("rotation", rotation)
+        putFloat("zoom", zoom); putFloat("rotation", imageRotation)
         putFloat("panX", panX / scale); putFloat("panY", panY / scale)
     }
 
@@ -239,8 +239,8 @@ internal class AvatarCropView(context: Context) : View(context) {
             restoreSourceGeometry(it, state.getFloat("panX"), state.getFloat("panY"))
         }
         zoom = state.getFloat("zoom", 1f).coerceIn(MIN_ZOOM, MAX_ZOOM)
-        rotation = state.getFloat("rotation").coerceIn(-180f, 180f)
-        onTransform(zoom, rotation)
+        imageRotation = state.getFloat("rotation").coerceIn(-180f, 180f)
+        onTransform(zoom, imageRotation)
         invalidate()
     }
 

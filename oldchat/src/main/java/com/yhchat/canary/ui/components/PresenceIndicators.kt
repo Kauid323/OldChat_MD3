@@ -69,7 +69,7 @@ fun TypingIndicator(participants: List<TypingParticipant>, modifier: Modifier = 
                             visible.targetState = user.userId in ids
                             val target = if (user.userId in ids) current.indexOfFirst { it.userId == user.userId }.coerceAtLeast(0) else index
                             val position by animateDpAsState((target * 18).dp, tween(240), label = "typingAvatarPosition")
-                            AnimatedVisibility(visibleState = visible, modifier = Modifier.offset(x = position).zIndex((10 - target).toFloat()),
+                            androidx.compose.animation.AnimatedVisibility(visibleState = visible, modifier = Modifier.offset(x = position).zIndex((10 - target).toFloat()),
                                 enter = fadeIn(tween(200)) + scaleIn(tween(240), initialScale = .6f),
                                 exit = fadeOut(tween(180)) + scaleOut(tween(220), targetScale = .6f)) {
                                 val context = LocalContext.current

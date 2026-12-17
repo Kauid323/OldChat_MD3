@@ -37,7 +37,15 @@ import dagger.hilt.android.AndroidEntryPoint
 class SettingsActivity : AccountActivity() {
     @Composable override fun Content(owner: String) {
         val category = intent.getStringExtra("category")
-        SettingsHomeScreen(category, { finish() }) { startActivity(destination<SettingsActivity>(owner).putExtra("category", it)) }
+        if (category == "详情" || category == "关于") {
+            val access = remember(owner) { provider.access(owner) }
+            AboutScreen(onBack = { finish() }, onOldChat = {
+                val peer = access.findFriendUser("8516939")
+                startActivity(destination<UserDetailActivity>(owner).putExtra("peer", peer))
+            })
+        } else {
+            SettingsHomeScreen(category, { finish() }) { startActivity(destination<SettingsActivity>(owner).putExtra("category", it)) }
+        }
     }
 }
 
@@ -47,7 +55,7 @@ private val categories = listOf(
     Section("聊天与交互", "动画、消息菜单、滑动引用与引用消息直接跳转", Icons.Default.Forum),
     Section("界面布局", "导航栏、聊天顶栏、输入栏、表情与群成员标识", Icons.Default.Tune),
     Section("网络与通知", "消息通知、后台接收、通知栏回复与省流量模式", Icons.Default.Notifications),
-    Section("关于", "应用版本与系统应用信息", Icons.Default.Info)
+    Section("详情", "应用版本、作者、平台账号与开源许可证", Icons.Default.Info)
 )
 
 @Composable
@@ -139,10 +147,6 @@ private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open:
                     { NotificationPermissionSetting() },
                     { BackgroundNotificationInfo() }
                 ))
-            }
-            if (category == "关于") item {
-                val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
-                SettingsGroup(items = listOf({ SettingsItemCell(Icons.Default.Info, "OldChat MD3  $version", "系统应用信息与存储用量", { appInfo(context) }) }))
             }
         }
     }

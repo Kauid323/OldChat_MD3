@@ -107,12 +107,12 @@ class AvatarEditActivity : AccountActivity() {
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("旋转 ${rotation.roundToInt()}°", Modifier.width(100.dp), style = MaterialTheme.typography.labelMedium)
-                        Slider(value = rotation, onValueChange = { editor?.setRotation(it) }, valueRange = -180f..180f,
+                        Slider(value = rotation, onValueChange = { editor?.setImageRotation(it) }, valueRange = -180f..180f,
                             enabled = bitmap != null && !saving, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { editor?.setRotation(wrapDegrees(rotation - 90f)) }, enabled = bitmap != null && !saving) {
+                        IconButton(onClick = { editor?.setImageRotation(wrapDegrees(rotation - 90f)) }, enabled = bitmap != null && !saving) {
                             Icon(Icons.Default.RotateLeft, "向左旋转90度")
                         }
-                        IconButton(onClick = { editor?.setRotation(wrapDegrees(rotation + 90f)) }, enabled = bitmap != null && !saving) {
+                        IconButton(onClick = { editor?.setImageRotation(wrapDegrees(rotation + 90f)) }, enabled = bitmap != null && !saving) {
                             Icon(Icons.Default.RotateRight, "向右旋转90度")
                         }
                     }
