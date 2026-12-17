@@ -72,9 +72,11 @@ local function update(v,k,x)
     host.prop(refs[v], 'body', p.body ~= nil)
     if p.kind=='navigator' and p.on_change then call(p.on_change,#p.children) end
   elseif k == 'actions' then
-    local names = {}
-    for i,a in ipairs(x or {}) do names[i] = a.text or ({plus='＋',search='搜索',add='＋',more='···'})[a.icon] or a.icon or '操作' end
-    host.prop(refs[v], k, names)
+    local actions = {}
+    for i,a in ipairs(x or {}) do
+      actions[i] = {text=a.text or '', icon=a.icon, description=a.description or a.content_description}
+    end
+    host.prop(refs[v], k, actions)
   elseif k=='tabs' or (k=='items' and p.kind=='tabs') then
     local list={}
     for i,item in ipairs(x or {}) do

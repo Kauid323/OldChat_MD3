@@ -67,9 +67,9 @@ data class Message(
         2 -> "[图片]"
         3 -> "[语音]"
         4 -> "[文件]"
-        5 -> "[红包]"
+        5 -> redPacketCard()?.let { "[红包] ${it.title}" } ?: "[红包]"
         7 -> "[名片]"
-        8 -> "[小程序]"
+        8 -> miniAppCard()?.let { "[小程序] ${it.displayTitle}" } ?: "[小程序]"
         9 -> "[视频]"
         else -> "[暂不支持的消息]"
     }

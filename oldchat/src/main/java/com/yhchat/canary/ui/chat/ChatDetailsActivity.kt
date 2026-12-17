@@ -16,8 +16,8 @@ class ChatDetailsActivity : AccountActivity() {
     @Composable override fun Content(owner: String) {
         val chat = intent.getStringExtra(EXTRA_GROUP_ID)
         val id = chat?.substringAfterLast(':')?.toLongOrNull()
-        if (chat == null || id == null || id <= 0) { LaunchedEffect(Unit) { finish() }; return }
-        OldGroupDetailsScreen(remember(chat) { provider.access(chat) }, id,
+        if (chat == null || id == null || id <= 0 || !chat.startsWith("$owner:")) { LaunchedEffect(Unit) { finish() }; return }
+        OldGroupDetailsScreen(remember(owner, chat) { provider.access(chat) }, id,
             intent.getStringExtra("name").orEmpty(), { finish() },
             { startActivity(profile(this, owner, it)) }, owner,
             onLeave = {

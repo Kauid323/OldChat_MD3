@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
@@ -113,8 +114,13 @@ internal fun AccountPanelState.OldAccountPanel(provider: ChatProvider, account: 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { photo ->
         if (photo != null) perform { provider.editProfile(account, null, null, photo); "头像已更新" }
     }
+    val baseColors = MaterialTheme.colorScheme
+    // Follow the applied theme, including its explicit light/dark override.
+    val avatarColors by rememberAvatarCardColors(account, avatar, baseColors.surface.luminance() < 0.5f)
     Surface(onClick = profile, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
+        shape = MaterialTheme.shapes.extraLarge,
+        color = avatarColors?.container ?: baseColors.primaryContainer,
+        contentColor = avatarColors?.onContainer ?: baseColors.onPrimaryContainer) {
         Column(Modifier.animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Crossfade(avatar, label = "profileAvatar") { url ->

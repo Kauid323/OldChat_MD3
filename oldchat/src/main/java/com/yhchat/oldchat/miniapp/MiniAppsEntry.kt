@@ -44,7 +44,7 @@ internal fun MiniAppsScreen(provider: com.yhchat.canary.messaging.ChatProvider, 
     Surface(Modifier.fillMaxSize()) {
         Crossfade(pkg, Modifier.fillMaxSize(), animationSpec = tween(210), label = "miniLaunch") { current ->
             if (current == null) screens.SaveableStateProvider("library") { library.Library(account, onBack, onSelect) }
-            else Player(provider, account, current) { onSelect(null) }
+            else MiniAppPlayer(provider, account, current) { onSelect(null) }
         }
     }
 }
@@ -172,7 +172,7 @@ private fun LibraryState.Library(account: String, close: () -> Unit, launch: (Mi
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Player(provider: com.yhchat.canary.messaging.ChatProvider, account: String, pkg: MiniPackage,
+internal fun MiniAppPlayer(provider: com.yhchat.canary.messaging.ChatProvider, account: String, pkg: MiniPackage,
     appDepth: Int = 1, launch: org.json.JSONObject = org.json.JSONObject(), finished: (Any?) -> Unit) {
     val context = LocalContext.current
     var generation by remember { mutableIntStateOf(0) }
@@ -230,7 +230,7 @@ private fun Player(provider: com.yhchat.canary.messaging.ChatProvider, account: 
     }
     child?.let { (childPackage, request) ->
         key(request) {
-            Player(provider, account, childPackage, appDepth + 1, request.request.launch) { result ->
+            MiniAppPlayer(provider, account, childPackage, appDepth + 1, request.request.launch) { result ->
                 child = null
                 runtime.finishOpen(request, true, result, null)
                 runtime.signal("resume")
@@ -258,7 +258,7 @@ private fun Player(provider: com.yhchat.canary.messaging.ChatProvider, account: 
             }
         }, navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } }, actions = {
             if (page != null) (page.props["actions"] as? List<*>)?.take(3)?.forEachIndexed { index, action ->
-                TextButton(onClick = { page.event("_action", index + 1) }) { Text(action.toString().take(6)) }
+                MiniAppBarAction(action, index) { page.event("_action", index + 1) }
             }
             IconButton(onClick = { showLogs = true }) { Icon(Icons.Default.MoreVert, "运行日志") }
             IconButton(onClick = close) { Icon(Icons.Default.Close, "关闭小程序") }
@@ -282,6 +282,30 @@ private fun Player(provider: com.yhchat.canary.messaging.ChatProvider, account: 
         dismissButton = { TextButton({ generation++; showLogs = false }) { Text("重新进入") } })
     MiniHostDialogs(runtime.hostServices)
     }
+    }
+}
+
+@Composable
+private fun MiniAppBarAction(action: Any?, index: Int, onClick: () -> Unit) {
+    val spec = action as? Map<*, *>
+    val text = spec?.get("text")?.toString().orEmpty()
+    val iconName = spec?.get("icon")?.toString().orEmpty()
+    // Text-only actions retain their labels, except recognizable tool glyphs.
+    // Bare identifiers from older bridges still resolve.
+    val icon = miniMaterialIcon(if (spec == null) action?.toString().orEmpty() else iconName)
+        ?: text.takeIf { iconName.isBlank() && it.isNotBlank() && it.none { c -> c.isLetterOrDigit() } }
+            ?.let(::miniMaterialIcon)
+    val fallback = text.ifBlank { iconName }.ifBlank { action?.takeIf { spec == null }?.toString().orEmpty() }
+        .ifBlank { "操作 ${index + 1}" }
+    if (icon != null) {
+        val description = spec?.get("description")?.toString()?.takeIf { it.isNotBlank() }
+            ?: text.takeIf { it.isNotBlank() }?.let { miniMaterialIcon(it)?.description ?: it }
+            ?: icon.description
+        IconButton(onClick = onClick) { Icon(icon.image, contentDescription = description) }
+    } else {
+        TextButton(onClick = onClick, modifier = Modifier.widthIn(max = 120.dp)) {
+            Text(fallback, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

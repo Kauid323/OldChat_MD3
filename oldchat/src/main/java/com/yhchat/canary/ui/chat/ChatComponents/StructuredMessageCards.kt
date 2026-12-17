@@ -1,0 +1,107 @@
+package com.yhchat.canary.ui.chat.ChatComponents
+
+import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.yhchat.canary.data.model.ChatMessage
+import com.yhchat.oldchat.MiniAppMessageActivity
+import com.yhchat.oldchat.RedPacketActivity
+import com.yhchat.oldchat.api.MiniAppCard
+import com.yhchat.oldchat.api.RedPacketCard
+import com.yhchat.oldchat.destination
+
+private fun ChatMessage.owner() = chatId?.substringBeforeLast(':')?.takeIf { it.isNotBlank() }
+private fun Context.openCard(action: () -> Unit, onError: (String) -> Unit) {
+    try { action() } catch (e: Exception) { onError(e.message ?: "无法打开消息详情") }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun RedPacketMessageCard(message: ChatMessage, packet: RedPacketCard, onLongClick: () -> Unit, onError: (String) -> Unit) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(24.dp), color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer,
+        modifier = Modifier.widthIn(min = 208.dp, max = 280.dp).combinedClickable(onLongClick = onLongClick, onClick = {
+            context.openCard({
+                val owner = message.owner() ?: error("缺少消息账号信息")
+                context.startActivity(context.destination<RedPacketActivity>(owner).putExtra("packet_id", packet.packetId))
+            }, onError)
+        })) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(16.dp), color = colors.tertiary, contentColor = colors.onTertiary) {
+                    Icon(Icons.Default.CardGiftcard, null, Modifier.padding(12.dp).size(28.dp))
+                }
+                Text(packet.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            HorizontalDivider(color = colors.onTertiaryContainer.copy(alpha = .15f))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("旧聊红包", style = MaterialTheme.typography.labelMedium)
+                Text("查看详情 ›", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+/** Message artwork is remote content; local paths and executable URI schemes are never loaded. */
+private fun String.remoteImage(): String? = takeIf {
+    val uri = android.net.Uri.parse(it)
+    uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank()
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun MiniAppMessageCard(message: ChatMessage, app: MiniAppCard, onLongClick: () -> Unit, onError: (String) -> Unit) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerHigh, contentColor = colors.onSurface,
+        modifier = Modifier.widthIn(min = 208.dp, max = 280.dp).combinedClickable(onLongClick = onLongClick, onClick = {
+            context.openCard({
+                val owner = message.owner() ?: error("缺少消息账号信息")
+                val launch = app.launch(message.chatType ?: 1, message.chatId.orEmpty().substringAfterLast(':'),
+                    message.sender.chatId.substringAfterLast(':'))
+                context.startActivity(context.destination<MiniAppMessageActivity>(owner)
+                    .putExtra("app_id", app.appId).putExtra("version", app.version)
+                    .putExtra("name", app.name).putExtra("launch", launch.toString()))
+            }, onError)
+        })) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.secondaryContainer, modifier = Modifier.size(36.dp)) {
+                    val icon = app.icon.remoteImage()
+                    if (icon != null) AsyncImage(icon, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Apps, null, tint = colors.onSecondaryContainer) }
+                }
+                Text(app.name.ifBlank { "小程序" }, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(app.displayTitle, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (app.description.isNotBlank()) Text(app.description, style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            app.image.remoteImage()?.let { image ->
+                Surface(shape = RoundedCornerShape(16.dp)) {
+                    AsyncImage(image, "小程序封面", Modifier.fillMaxWidth().height(124.dp), contentScale = ContentScale.Crop)
+                }
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("小程序", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text("打开 ›", style = MaterialTheme.typography.labelMedium, color = colors.primary)
+            }
+        }
+    }
+}

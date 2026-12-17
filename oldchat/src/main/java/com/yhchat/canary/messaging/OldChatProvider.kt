@@ -16,8 +16,6 @@ import com.yhchat.canary.messaging.notifications.ChatNotifications
 import com.yhchat.oldchat.api.Moment
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
-import com.yhchat.canary.data.model.MessageContent
-import com.yhchat.canary.data.model.MessageSender
 import com.yhchat.canary.data.model.Contact
 import com.yhchat.oldchat.RpcException
 import com.yhchat.oldchat.api.Friend
@@ -691,34 +689,4 @@ internal class OldChatProvider(
     }
 
     private fun String.numericId() = substringAfterLast(':').toLong()
-}
-
-internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avatarUrl: String = avatar): ChatMessage {
-    val preview = quote?.let { if (it.name.isBlank()) it.text else "${it.name}：${it.text}" }
-    val attachment = media
-    val url = attachment?.url
-    val content = when {
-        attachment == null || url == null -> MessageContent(text = displayText, quoteMsgText = preview)
-        type == 2 -> MessageContent(imageUrl = url, width = attachment.width.toLong(), height = attachment.height.toLong())
-        type == 3 -> MessageContent(audioUrl = url, audioTime = (attachment.durationMs + 999L) / 1000L)
-        type == 4 -> MessageContent(fileUrl = url, fileName = attachment.fileName, fileSize = attachment.size)
-        type == 9 -> MessageContent(videoUrl = url, audioTime = attachment.durationMs, videoThumb = attachment.thumbUrl,
-            width = attachment.width.toLong(), height = attachment.height.toLong(), fileName = attachment.fileName)
-        else -> MessageContent(text = displayText)
-    }
-    val displayType = when {
-        type == 1 -> 1
-        url == null -> 0
-        type == 3 -> 11
-        type == 9 -> 10
-        else -> type
-    }
-    return ChatMessage(msgId = "$chat:$seq", chatId = chat, chatType = chatType, msgSeq = seq,
-        sender = MessageSender("oldchat:$senderId", 1, name, avatarUrl,
-            tag = title.takeIf { it.isNotBlank() }?.let {
-                listOf(com.yhchat.canary.data.model.MessageTag(senderId, it, titleColor.ifBlank { "#526CAB" }))
-            }),
-        direction = if (senderId == self) "right" else "left", sendTime = createdMs,
-        msgDeleteTime = if (deleted) 0L else null, quoteMsgId = quote?.seq?.let { "$chat:$it" },
-        contentType = displayType, content = content.copy(quoteMsgText = preview, forward = forward))
 }

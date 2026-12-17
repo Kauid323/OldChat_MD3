@@ -16,6 +16,11 @@
         <activity android:name="com.yhchat.oldchat.ChatSearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.ForwardDetailActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.QuoteDetailActivity" android:exported="false" />
+        <activity android:name="com.yhchat.oldchat.NotificationsActivity" android:exported="false" />
+        <activity android:name="com.yhchat.oldchat.MomentNotificationsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.AddFriendActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.yhchat.oldchat.RedPacketActivity" android:exported="false" />
+        <activity android:name="com.yhchat.oldchat.MiniAppMessageActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.MiniStoreActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.miniapp.MiniMomentsActivity" android:exported="false" />
         <activity android:name="com.yhchat.oldchat.miniapp.MiniImageActivity" android:exported="false" />

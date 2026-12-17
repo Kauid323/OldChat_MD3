@@ -39,6 +39,7 @@ import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.oldchat.api.*
 import com.yhchat.oldchat.home.*
 import com.yhchat.oldchat.social.OldSocialScreen
+import com.yhchat.oldchat.notifications.NotificationBell
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -189,6 +190,8 @@ private fun DirectoryState.Directory(provider: ChatProvider, account: String, co
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    val notificationAccess = remember(provider, account) { provider.access(account) }
+    var addMenu by remember { mutableStateOf(false) }
     val closeSearch = { searching = false; query = ""; manager.clearFocus() }
     BackHandler(searching) { closeSearch() }
     LaunchedEffect(searching) {
@@ -198,8 +201,21 @@ private fun DirectoryState.Directory(provider: ChatProvider, account: String, co
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text(if (contacts) "联系人" else "消息") }, actions = {
             IconButton({ searching = !searching; query = "" }) { Icon(Icons.Default.Search, "搜索") }
+            NotificationBell(notificationAccess, false) {
+                context.startActivity(context.destination<NotificationsActivity>(account))
+            }
             IconButton({ reload++ }) { Icon(Icons.Default.Refresh, "刷新") }
-            IconButton(create) { Icon(Icons.Default.Add, "创建群聊") }
+            Box {
+                IconButton({ addMenu = true }) { Icon(Icons.Default.Add, "添加好友或群聊") }
+                DropdownMenu(addMenu, { addMenu = false }) {
+                    DropdownMenuItem(text = { Text("发起群聊") }, leadingIcon = { Icon(Icons.Default.GroupAdd, null) },
+                        onClick = { addMenu = false; create() })
+                    DropdownMenuItem(text = { Text("加入群聊") }, leadingIcon = { Icon(Icons.Default.Groups, null) },
+                        onClick = { addMenu = false; context.startActivity(context.destination<GroupDiscoverActivity>(account)) })
+                    DropdownMenuItem(text = { Text("添加好友") }, leadingIcon = { Icon(Icons.Default.PersonAdd, null) },
+                        onClick = { addMenu = false; context.startActivity(context.destination<AddFriendActivity>(account)) })
+                }
+            }
         })
         ConversationSearchBar(reveal, query, { query = it }, closeSearch, { query = "" }, { manager.clearFocus() },
             focus, if (contacts) "搜索联系人、群聊" else "搜索会话名称、最新消息", searching)

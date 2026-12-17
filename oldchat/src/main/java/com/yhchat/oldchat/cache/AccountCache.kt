@@ -166,6 +166,11 @@ internal class AccountCache(
                     synchronized(lock) {
                     if (version != revision(key) && store.read(key) != null) return@synchronized checkNotNull(store.read(key))
                     val reset = delta.optBoolean("reset") || delta.optBoolean("full")
+                    val next = delta.optLong("next_ver", cursor)
+                    val hasMore = delta.optBoolean("has_more")
+                    if (hasMore && (if (reset) next <= 0 || next == cursor else next <= cursor)) {
+                        throw IOException("群成员分页未前进，请重试")
+                    }
                     fun merge(field: String): MutableMap<Long, JSONObject> {
                         val prior = if (reset) emptyList() else old?.rows(field).orEmpty()
                         val rows = prior.associateByTo(linkedMapOf()) { it.optLong("user_id") }
@@ -179,10 +184,9 @@ internal class AccountCache(
                     }
                     val members = merge("members")
                     val users = merge("users").filterKeys { it in members }
-                    val next = delta.optLong("next_ver", cursor)
                     JSONObject().put("members", JSONArray(members.values)).put("users", JSONArray(users.values))
                         .put("next_ver", if (reset) next else maxOf(cursor, next))
-                        .put("has_more", delta.optBoolean("has_more") && (reset || next > cursor))
+                        .put("reset", reset).put("has_more", hasMore)
                         .also { store.save(key, it) }
                     }
                 }
@@ -246,7 +250,12 @@ internal class AccountCache(
                 snapshot(key, if (before == 0L) 300_000L else 86_400_000L)
             }
             "friends.list" -> snapshot("friends", 600_000)
-            "users.profile" -> snapshot("profile/${p.getLong("user_id")}", 600_000)
+            "users.profile" -> snapshot(if (p.optLong("user_id") > 0) "profile/${p.getLong("user_id")}"
+                else "profile/query-${digest(p.toString())}", 600_000)
+            // These requests read live state; they must not invalidate account/profile
+            // snapshots through the generic write hook below.
+            "friends.requests", "users.find", "chats.joinRequests", "moments.notifications",
+            "moments.notifications.unread", "moments.get", "redpacket.detail", "miniapp.get" -> remote()
             "users.me" -> snapshot("me", ACCOUNT_TTL)
             "chats.getInfo" -> snapshot("info/$chat", 120_000)
             "me.scratch.status" -> snapshot(method, ACCOUNT_TTL)
@@ -351,6 +360,12 @@ internal class AccountCache(
                 if (method == "chats.updateGroup") dialog(chat) { row ->
                     for (k in listOf("title", "avatar_url")) if (p.has(k)) row.put(k, p.get(k))
                 }
+            }
+            method == "friends.respond" -> {
+                dirty("friends")
+                // This RPC identifies the request rather than its peer. Both numeric
+                // and query-based profile snapshots may now contain stale friendship state.
+                clearFolder("profile")
             }
             method.startsWith("friends.") -> { dirty("friends"); dirty("profile/${p.optLong("to_user_id")}") }
             method.startsWith("users.") || method.startsWith("me.") || method == "titles.equip" -> {

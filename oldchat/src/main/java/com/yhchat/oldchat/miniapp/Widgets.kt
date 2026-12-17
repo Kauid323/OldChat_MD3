@@ -15,8 +15,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -209,7 +207,7 @@ private fun MiniNode.Widget(modifier: Modifier) {
     if (stroke > 0) m = m.border(stroke.dp, palette(props["border_color"], c.outlineVariant), shape)
     if (flag("clickable", button || bound("on_click") || bound("on_long_click"))) {
         m = m.combinedClickable(
-            enabled = active, role = if (button) Role.Button else null,
+            enabled = active, role = if (button || kind == "icon") Role.Button else null,
             onLongClick = if (bound("on_long_click")) ({ event("on_long_click", this) }) else null,
             onClick = { event("on_click", this) }
         )
@@ -757,69 +755,18 @@ private fun MiniNode.Cell(modifier: Modifier) {
     }
 }
 
-private fun miniIcon(name: String) = when (name.removePrefix("icon:").lowercase()) {
-            "mine", "me", "profile", "user", "person", "我的" -> Icons.Default.Person
-            "index", "首页" -> Icons.Default.Home
-            "moments", "feed", "world", "朋友圈" -> Icons.Default.Public
-            "discover", "explore", "compass", "发现" -> Icons.Default.Explore
-            "music", "music_note", "音乐" -> Icons.Default.MusicNote
-            "list", "playlist", "列表" -> Icons.Default.List
-            "star", "favorite", "收藏" -> Icons.Default.Star
-            "messages", "message", "消息" -> Icons.Default.Chat
-            "group", "friends", "联系人" -> Icons.Default.People
-            "folder", "files" -> Icons.Default.Folder
-            "history" -> Icons.Default.History
-            "download" -> Icons.Default.Download
-            "video" -> Icons.Default.Videocam
-            "shop", "store" -> Icons.Default.Storefront
-            "photo", "image" -> Icons.Default.Image
-            "edit", "write" -> Icons.Default.Edit
-            "plus" -> Icons.Default.Add
-            "check" -> Icons.Default.Check
-            "chevron_right" -> Icons.Default.ChevronRight
-            "search" -> Icons.Default.Search
-            "send" -> Icons.AutoMirrored.Filled.Send
-            "arrow_back" -> Icons.AutoMirrored.Filled.ArrowBack
-            "bell" -> Icons.Default.Notifications
-            "camera" -> Icons.Default.CameraAlt
-            "chat" -> Icons.Default.Chat
-            "contacts" -> Icons.Default.People
-             "file" -> Icons.Default.Description
-             "red_packet" -> Icons.Default.CardGiftcard
-             "reply" -> Icons.Default.Reply
-             "set_devices" -> Icons.Default.Devices
-             "set_info" -> Icons.Default.Info
-             "set_zoom" -> Icons.Default.ZoomIn
-             "launcher" -> Icons.Default.Apps
-            "copy" -> Icons.Default.ContentCopy
-            "heart" -> Icons.Default.Favorite
-            "heart_outline" -> Icons.Default.FavoriteBorder
-            "my" -> Icons.Default.Person
-            "home" -> Icons.Default.Home
-            "play" -> Icons.Default.PlayArrow
-            "pause" -> Icons.Default.Pause
-            "mic" -> Icons.Default.Mic
-            "settings" -> Icons.Default.Settings
-            "refresh" -> Icons.Default.Refresh
-            "more" -> Icons.Default.MoreHoriz
-            "emoji" -> Icons.Default.EmojiEmotions
-            "repeat" -> Icons.Default.Repeat
-            "shuffle" -> Icons.Default.Shuffle
-            "skip_next" -> Icons.Default.SkipNext
-            "skip_previous" -> Icons.Default.SkipPrevious
-            "volume" -> Icons.Default.VolumeUp
-            "volume_off" -> Icons.Default.VolumeOff
-            "disc" -> Icons.Default.Album
-            else -> Icons.Default.Apps
-}
-
 @Composable
 private fun MiniNode.Picture(modifier: Modifier) {
     val source = str("src", str("image", str("url")))
     val tint = props["tint"] ?: props["color"]
-    if (kind == "icon" || source.startsWith("icon:") || (kind == "cell" && source.isEmpty() && props["imageData"] == null)) {
-        val icon = miniIcon(str("name", str("icon", source)))
-        Icon(icon, str("description").ifEmpty { null }, modifier, tint = palette(tint, MaterialTheme.colorScheme.onSurface))
+    if (kind == "icon" || source.startsWith("icon:") || source.startsWith("slot:") ||
+        (kind == "cell" && source.isEmpty() && props["imageData"] == null)) {
+        val name = str("name", str("icon", source))
+        val icon = miniMaterialIcon(name)
+        val description = str("description").ifBlank {
+            if (bound("on_click") || bound("on_long_click")) icon?.description ?: name else ""
+        }.ifBlank { null }
+        Icon(icon?.image ?: miniIcon(name), description, modifier, tint = palette(tint, MaterialTheme.colorScheme.onSurface))
     } else {
         // The host resolves package resources. Never let a script give Coil a host file path.
         val model = props["imageData"] as? ByteArray ?: source.takeIf { it.startsWith("https://") || it.startsWith("http://") }

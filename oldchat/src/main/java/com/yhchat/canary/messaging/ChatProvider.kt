@@ -14,6 +14,8 @@ enum class AttachmentKind { IMAGE, VIDEO, VOICE, FILE }
 fun ChatMessage.attachmentPreview(): String = when (contentType) {
     2 -> "[图片]"
     4 -> "[文件] ${content.fileName.orEmpty()}".trimEnd()
+    5 -> content.redPacket?.let { "[红包] ${it.title}" } ?: "[红包]"
+    8 -> content.miniApp?.let { "[小程序] ${it.displayTitle}" } ?: "[小程序]"
     10 -> "[视频]"
     11 -> "[语音]"
     else -> content.text.orEmpty()

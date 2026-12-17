@@ -33,6 +33,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.yhchat.oldchat.destination
 import com.yhchat.oldchat.PublishMomentActivity
 import com.yhchat.oldchat.RecommendFriendActivity
+import com.yhchat.oldchat.MomentNotificationsActivity
+import com.yhchat.oldchat.notifications.NotificationBell
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,7 +53,7 @@ import java.util.Date
 internal val audiences = listOf("公开", "仅好友", "仅自己")
 
 @Composable
-private fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long) -> Unit,
+internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long) -> Unit,
                        onImage: (Int) -> Unit, onLike: () -> Unit, onComment: (Int) -> Unit, onDelete: () -> Unit) {
     val time = remember(post.timeMs) {
         if (post.timeMs <= 0) "" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(post.timeMs))
@@ -119,6 +121,10 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
     val publisher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == android.app.Activity.RESULT_OK) model.open(account, target)
     }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == android.app.Activity.RESULT_OK) model.refresh(force = true)
+    }
+    val notificationAccess = remember(account, model) { model.detailAccess(account) }
     var expanded by remember { mutableStateOf(false) }
     val state by model.state.collectAsStateWithLifecycle()
     val active by model.account.collectAsStateWithLifecycle()
@@ -147,6 +153,9 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
             TopAppBar(title = { Text(title, style = MaterialTheme.typography.headlineSmall) }, navigationIcon = {
                 if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             }, actions = {
+                if (target == null) NotificationBell(notificationAccess, true) {
+                    notifications.launch(context.destination<MomentNotificationsActivity>(account))
+                }
                 IconButton(onClick = { model.refresh(force = true) }, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
                 if (profile != null) Box {
                     IconButton({ expanded = true }) { Icon(Icons.Default.MoreVert, "更多操作") }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
@@ -70,7 +71,7 @@ class GroupMembersActivity : ComponentActivity() {
                 return@setContent
             }
             YhchatCanaryTheme {
-                GroupMembersScreen(remember { provider.access("$owner:$chat") }, chat, { finish() }) {
+                GroupMembersScreen(remember(owner, chat) { provider.access("$owner:$chat") }, chat, { finish() }) {
                     startActivity(ChatDetailsActivity.profile(this@GroupMembersActivity, owner, it))
                 }
             }
@@ -94,6 +95,12 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
     var confirm by remember { mutableStateOf<GroupOperation?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var loaded by remember { mutableStateOf(false) }
+    var retryCursor by remember { mutableStateOf<Long?>(null) }
+    var muteTarget by remember { mutableStateOf<MemberRow?>(null) }
+    var message by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val visitedCursors = remember(access, chat) { mutableSetOf<Long>() }
     fun params() = JSONObject().put("chat_id", chat)
     suspend fun loadMembers(cursor: Long) {
         val page = access.call("chat.members.diff", params().put("since_ver", cursor).put("limit", 200))
@@ -104,40 +111,78 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
         for (row in page.rows("members")) {
             val id = row.optLong("user_id")
             if (id <= 0) continue
-            if (row.optBoolean("left")) {
+            if (row.optBoolean("left") || row.optBoolean("deleted")) {
                 merged.remove(id)
                 continue
             }
             val user = users[id]
             val until = row.optLong("ban_until")
-            merged[id] = MemberRow(id, row.text("group_nick").ifBlank { user?.name().orEmpty() }.ifBlank { id.toString() },
+            val memberExt = row.optJSONObject("ext") ?: row
+            merged[id] = MemberRow(id, row.text("group_nick").ifBlank { memberExt.text("group_nick") }.ifBlank { user?.name().orEmpty() }.ifBlank { id.toString() },
                 row.optInt("role"), until > (if (until < 10000000000L) System.currentTimeMillis() / 1000 else System.currentTimeMillis()),
                 urls[user?.avatarRef().orEmpty()].orEmpty(), row.text("group_title").ifBlank { user?.text("title").orEmpty() },
                 user?.text("title_color").orEmpty())
         }
-        members = merged.values.sortedByDescending { it.role }
-        version = page.optLong("next_ver")
-        more = page.optBoolean("has_more") && version > cursor
+        val next = page.optLong("next_ver")
+        val hasMore = page.optBoolean("has_more")
+        // A reset may lower the cursor, but repeating the same cursor must stop automatic requests.
+        check(!hasMore || next > cursor || (page.optBoolean("reset") && next > 0 && next != cursor)) {
+            "成员分页已重置或未前进，请重试加载"
+        }
+        check(!hasMore || next !in visitedCursors) { "成员分页重复，请重试加载" }
+        visitedCursors += next
+        members = merged.values.sortedWith(compareByDescending<MemberRow> { it.role }.thenBy { it.id })
+        version = next
+        more = hasMore
+        loaded = true
     }
     suspend fun refresh() {
         info = access.call("chats.getInfo", params())
+        visitedCursors.clear()
         loadMembers(0)
+    }
+    suspend fun reload() = com.yhchat.oldchat.cache.Reads.strictRefresh { refresh() }
+    fun loadNext() {
+        if (busy) return
+        if (error.isNotBlank()) visitedCursors.clear()
+        retryCursor = version
+        busy = true
+        error = ""
+        val cursor = version
+        scope.launch {
+            try { com.yhchat.oldchat.cache.Reads.strictRefresh { loadMembers(cursor) } }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: "成员加载失败" }
+            finally { busy = false }
+        }
     }
     fun execute(action: suspend () -> Unit) {
         if (busy) return
         busy = true
         error = ""
+        retryCursor = null
         scope.launch {
             try { action() } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "操作失败" }
             finally { busy = false }
         }
     }
-    LaunchedEffect(chat) { execute { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; refresh() } }
+    LaunchedEffect(access, chat) { execute { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; reload() } }
     val role = info.optInt("my_role", info.optJSONObject("my_member")?.optInt("role") ?: 0)
     var isSearching by rememberSaveable { mutableStateOf(false) }
     var searchKeyword by rememberSaveable { mutableStateOf("") }
     BackHandler(isSearching) { isSearching = false; searchKeyword = "" }
+    val nearEnd by remember {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= 0 && last >= layout.totalItemsCount - 5
+        }
+    }
+    // Loading and failures gate this effect. Only a successful advancing cursor may request another page.
+    LaunchedEffect(nearEnd, version, busy, error, loaded, more) {
+        if (nearEnd && loaded && more && !busy && error.isBlank()) loadNext()
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -199,7 +244,8 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
         val filtered = remember(members, searchKeyword) {
             members.filter { it.name.contains(searchKeyword.trim(), ignoreCase = true) || it.id.toString().contains(searchKeyword.trim()) }
         }
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (message.isNotBlank()) item { Text(message, color = MaterialTheme.colorScheme.primary) }
             if (!busy && !more && filtered.isEmpty() && error.isBlank()) item { Text(if (isSearching) "未找到成员" else "暂无成员") }
             items(filtered, key = { it.id }) { member ->
                 MemberItem(member, role > member.role && !busy, { onUser(member.id) }, { selected = member })
@@ -208,10 +254,13 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
                 when {
                     error.isNotBlank() -> Column {
                         Text(error, color = MaterialTheme.colorScheme.error)
-                        TextButton({ execute { if (more) loadMembers(version) else refresh() } }) { Text("重试") }
+                        TextButton(enabled = !busy, onClick = {
+                            if (retryCursor != null) loadNext() else execute { reload() }
+                        }) { Text("重试加载") }
                     }
                     busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    more -> LaunchedEffect(version) { execute { loadMembers(version) } }
+                    more -> Text("继续滚动自动加载更多", style = MaterialTheme.typography.bodySmall)
+                    loaded -> Text("已加载全部 ${members.size} 名成员", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -225,16 +274,31 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
         AlertDialog(onDismissRequest = { selected = null }, title = { Text(member.name) }, text = {
             Column {
                 TextButton({ selected = null; onUser(member.id) }) { Text("查看资料") }
-                if (role == 2) {
+                if (role == 2 && member.role < 2 && !busy) {
                     val label = if (member.role == 1) "取消管理员" else "设为管理员"
                     TextButton({ operation(label, "chats.updateMember", target().put("role", if (member.role == 1) 0 else 1)) }) { Text(label) }
                     TextButton({ operation("转让群主", "chats.transferOwner", params().put("new_owner_id", member.id)) }) { Text("转让群主") }
                 }
-                val label = if (member.banned) "解除禁言" else "禁言 10 分钟"
-                TextButton({ operation(label, "chats.banMember", target().put("minutes", if (member.banned) 0 else 10)) }) { Text(label) }
-                TextButton({ operation("移出群聊", "chats.kick", target()) }) { Text("移出群聊") }
+                if (role >= 1 && role > member.role && !busy) {
+                    TextButton({ selected = null; muteTarget = member }) { Text(if (member.banned) "调整或解除禁言" else "禁言成员") }
+                    TextButton({ operation("移出群聊", "chats.kick", target()) }) { Text("移出群聊") }
+                }
             }
         }, confirmButton = { TextButton({ selected = null }) { Text("关闭") } })
+    }
+    muteTarget?.let { member ->
+        AlertDialog(onDismissRequest = { muteTarget = null }, title = { Text("禁言 · ${member.name}") }, text = {
+            Column {
+                val durations = listOf("10 分钟" to 10, "1 小时" to 60, "12 小时" to 720, "1 天" to 1440, "7 天" to 10080, "30 天" to 43200)
+                (if (member.banned) durations + ("解除禁言" to 0) else durations).forEach { (label, minutes) ->
+                    TextButton(enabled = !busy, onClick = {
+                        muteTarget = null
+                        confirm = GroupOperation("${if (minutes == 0) label else "禁言 $label"} · ${member.name} (${member.id})", "chats.banMember",
+                            params().put("user_id", member.id).put("minutes", minutes))
+                    }) { Text(label) }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { muteTarget = null }) { Text("取消") } })
     }
     confirm?.let { op ->
         AlertDialog(onDismissRequest = { confirm = null }, title = { Text("确认操作") }, text = { Text(op.label) },
@@ -242,7 +306,9 @@ private fun GroupMembersScreen(access: OldAccess, chat: Long, onBackClick: () ->
                 confirm = null
                 execute {
                     access.call(op.method, op.params)
-                    refresh()
+                    message = "操作已完成"
+                    retryCursor = null
+                    reload()
                 }
             }) { Text("确认") } }, dismissButton = { TextButton({ confirm = null }) { Text("取消") } })
     }

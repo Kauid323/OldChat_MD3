@@ -27,6 +27,7 @@ import com.yhchat.canary.messaging.toChatMessage
 import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.canary.ui.chat.ChatComponents.MessageContentView
 import com.yhchat.canary.ui.components.ImageViewer
+import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.oldchat.api.*
 import com.yhchat.oldchat.cache.Reads
 import dagger.hilt.android.AndroidEntryPoint
@@ -94,6 +95,7 @@ private fun AccountActivity.Records(owner: String, search: Boolean, forwarded: B
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val quoteClickDirectJump by rememberBooleanPreference("chat_settings", "quote_click_direct_jump", true)
     val focus = LocalFocusManager.current
     val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     fun submit() {
@@ -172,8 +174,14 @@ private fun AccountActivity.Records(owner: String, search: Boolean, forwarded: B
                                     isMyMessage = false, onImageClick = { image = it }, onError = { Toast.makeText(this@Records, it, Toast.LENGTH_SHORT).show() },
                                     onQuoteMessageClick = { id ->
                                         if (forwarded) record.target?.let { scope.launch { list.animateScrollToItem(it) } }
-                                        else startActivity(destination<QuoteDetailActivity>(owner).putExtra("chat", chat).putExtra("name", name)
-                                            .putExtra("type", type).putExtra("seq", id.substringAfterLast(':').toLong()))
+                                        else id.substringAfterLast(':').toLongOrNull()?.takeIf { it > 0 }?.let { target ->
+                                            if (quoteClickDirectJump) {
+                                                ChatActivity.startWithSearchTarget(this@Records, key, type, name, "$key:$target", target)
+                                            } else {
+                                                startActivity(destination<QuoteDetailActivity>(owner).putExtra("chat", chat).putExtra("name", name)
+                                                    .putExtra("type", type).putExtra("seq", target))
+                                            }
+                                        }
                                     }, openNested = if (!forwarded) null else ({
                                         startActivity(destination<ForwardDetailActivity>(owner).putExtra("chat", chat).putExtra("seq", seq)
                                             .putExtra("type", type).putExtra("path", path + index))

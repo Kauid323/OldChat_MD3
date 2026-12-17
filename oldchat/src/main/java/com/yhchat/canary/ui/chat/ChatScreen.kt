@@ -396,6 +396,7 @@ fun ChatScreen(
         "enable_swipe_to_quote",
         true
     )
+    val quoteClickDirectJump by rememberBooleanPreference("chat_settings", "quote_click_direct_jump", true)
     val swipeToQuoteDirectionPreference by rememberIntPreference(
         "chat_settings",
         "swipe_to_quote_direction",
@@ -878,9 +879,16 @@ fun ChatScreen(
                                 if (msg.contentType == 1) viewModel.sendMessage(msg.content.text.orEmpty())
                             },
                             onQuoteMessageClick = { quoteMsgId ->
-                                context.startActivity(context.destination<com.yhchat.oldchat.QuoteDetailActivity>(userId)
-                                    .putExtra("chat", chatId.substringAfterLast(':').toLong()).putExtra("type", chatType)
-                                    .putExtra("seq", quoteMsgId.substringAfterLast(':').toLong()).putExtra("name", chatName))
+                                val sequence = quoteMsgId.substringAfterLast(':').toLongOrNull()?.takeIf { it > 0 }
+                                if (sequence == null) {
+                                    Toast.makeText(context, "原消息不可用", Toast.LENGTH_SHORT).show()
+                                } else if (quoteClickDirectJump) {
+                                    viewModel.loadMessageByIdAndScroll(quoteMsgId, sequence)
+                                } else {
+                                    context.startActivity(context.destination<com.yhchat.oldchat.QuoteDetailActivity>(userId)
+                                        .putExtra("chat", chatId.substringAfterLast(':').toLong()).putExtra("type", chatType)
+                                        .putExtra("seq", sequence).putExtra("name", chatName))
+                                }
                             },
                             isCollapsed = collapsedMessageIds.contains(message.msgId),
                             onToggleCollapse = { viewModel.toggleMessageCollapse(message.msgId) }

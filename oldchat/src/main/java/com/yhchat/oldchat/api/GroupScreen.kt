@@ -69,14 +69,14 @@ fun OldGroupDetailsScreen(
             OldGroupContent(access, chat, groupName, owner, onHistory = {
                 context.startActivity(context.destination<com.yhchat.oldchat.ChatSearchActivity>(owner)
                     .putExtra("chat", chat).putExtra("name", groupName).putExtra("type", 2))
-            }, onLeave = onLeave)
+            }, onLeave = onLeave, onUser = onUser)
         }
     }
 }
 
 @Composable
 private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, owner: String,
-                            onHistory: () -> Unit, onLeave: () -> Unit) {
+                             onHistory: () -> Unit, onLeave: () -> Unit, onUser: (Long) -> Unit) {
     val context = LocalContext.current
     var preview by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -87,6 +87,9 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
     var editing by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var invite by remember { mutableStateOf(false) }
+    var requests by remember { mutableStateOf(false) }
     fun params() = JSONObject().put("chat_id", chat)
     suspend fun refresh() {
         info = access.call("chats.getInfo", params())
@@ -104,34 +107,49 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
             finally { busy = false }
         }
     }
+    suspend fun reload() = com.yhchat.oldchat.cache.Reads.strictRefresh { refresh() }
     fun update(body: JSONObject, method: String = "chats.updateGroup") = execute {
         access.call(method, body)
-        refresh()
+        editing = null
+        message = "已保存"
+        reload()
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) execute {
             val id = access.upload(uri).toLong()
             access.call("chats.updateGroup", params().put("avatar_media_id", id).put("avatar_url", "ocmedia://pub/$id/orig"))
-            refresh()
+            message = "群头像已更新"
+            reload()
         }
     }
     val membersLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        execute { refresh() }
+        execute { reload() }
     }
-    LaunchedEffect(chat) { execute { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; refresh() } }
+    LaunchedEffect(access, chat) { execute { com.yhchat.oldchat.cache.Reads.localOnly { refresh() }; reload() } }
     val group = info.optJSONObject("chat")
     val ext = group?.optJSONObject("ext") ?: JSONObject()
     val role = info.optInt("my_role", info.optJSONObject("my_member")?.optInt("role") ?: 0)
-    val nick = info.optJSONObject("my_member")?.optJSONObject("ext")?.text("group_nick").orEmpty()
-    val fields = mapOf("title" to "群名称", "announcement" to "群公告", "group_nick" to "我的群昵称", "invite" to "邀请好友")
+    val myMember = info.optJSONObject("my_member")
+    val nick = myMember?.text("group_nick").orEmpty().ifBlank { myMember?.optJSONObject("ext")?.text("group_nick").orEmpty() }
+    val fields = mapOf("title" to "群名称", "announcement" to "群公告 / 群说明", "group_nick" to "我的群昵称")
     val title = ext.text("title").ifBlank { dialog?.title ?: groupName }
     val groupInfo = GroupDetail(chat.toString(), title, avatar, group?.optInt("member_count") ?: 0)
     if (preview && avatar.isNotBlank()) ImageViewer(listOf(avatar), 0, onDismiss = { preview = false })
+    if (invite) GroupInviteDialog(access, chat, onClose = { invite = false }, onInvited = {
+        invite = false
+        message = it
+        execute { reload() }
+    })
+    if (requests && role >= 1) GroupJoinRequestsDialog(access, chat, onClose = {
+        requests = false
+        execute { reload() }
+    }, onUser = onUser, onReviewed = { execute { reload() } })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp)) {
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (message.isNotBlank()) item { Text(message, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary) }
         if (error.isNotEmpty()) item {
             Text(error, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
-            TextButton({ execute { refresh() } }) { Text("重试") }
+            TextButton(enabled = !busy, onClick = { execute { reload() } }) { Text("重新加载") }
         }
         item {
             val onShareClick: () -> Unit = {
@@ -166,13 +184,13 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
                             }
                         )
                     },
-                    { SettingsItemCell(Icons.Default.PersonAdd, "邀请好友", "通过好友用户 ID 邀请", { if (!busy) editing = "invite" }) }
+                    { SettingsItemCell(Icons.Default.PersonAdd, "邀请好友", "从好友列表多选邀请", { if (!busy && group != null) invite = true }) }
                 )
             )
         }
         item {
             SettingsGroup("聊天设置", listOf(
-                { SettingsItemCell(Icons.Default.Campaign, "群公告", ext.text("announcement").ifBlank { "暂无群公告" }, {
+                { SettingsItemCell(Icons.Default.Campaign, "群公告 / 群说明", (if (ext.optInt("announcement_mode") == 2) "【必读公告】" else "") + ext.text("announcement").ifBlank { "暂无群公告" }, {
                     if (!busy && role >= 1) editing = "announcement" else editing = "read_announcement"
                 }) },
                 { SettingsItemCell(Icons.Default.Edit, "我的群昵称", nick.ifBlank { "未设置" }, { if (!busy) editing = "group_nick" }) },
@@ -200,19 +218,25 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
         } }
         if (role >= 1) item {
             val actions = mutableListOf<@Composable () -> Unit>()
+            actions.add { SettingsItemCell(Icons.Default.People, "管理员与成员管理", if (role == 2) "设置管理员、禁言、移出成员和转让群主" else "禁言或移出普通成员", {
+                if (!busy) membersLauncher.launch(GroupMembersActivity.intent(context, owner, chat))
+            }) }
+            actions.add { SettingsItemCell(Icons.Default.FactCheck, "入群申请审核", "${info.optInt("pending_join_count")} 条待审核", {
+                if (!busy) requests = true
+            }) }
             if (role == 2) {
                 actions.add { SettingsItemCell(Icons.Default.Edit, "群名称", title, { if (!busy) editing = "title" }) }
                 actions.add { SettingsItemCell(Icons.Default.PhotoCamera, "更换群头像", "从相册选择图片", { if (!busy) picker.launch("image/*") }) }
             }
             mapOf("global_mute" to "全员禁言", "join_approval" to "入群审核", "discoverable" to "允许公开搜索").forEach { (key, label) ->
-                if (role == 2 || key == "global_mute") actions.add {
+                actions.add {
                     GroupSwitchSettingsItem(Icons.Default.Settings, label, if (ext.optBoolean(key)) "已开启" else "已关闭",
                         ext.optBoolean(key), !busy, false) { update(params().put(key, it)) }
                 }
             }
             SettingsGroup("群管理", actions)
         }
-        if (group != null) item {
+        if (group != null && !(role == 2 && ext.optBoolean("is_official"))) item {
             SettingsGroup(items = listOf({ SettingsItemCell(Icons.Default.ExitToApp,
                 if (role == 2) "解散群聊" else "退出群聊", if (role == 2) "解散后无法恢复" else "退出后将不再接收群消息", {
                     if (!busy) {
@@ -229,17 +253,20 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
     } else
     editing?.let { key ->
         var value by remember(key) { mutableStateOf(if (key == "group_nick") nick else ext.text(key)) }
+        var announcementMode by remember(key) { mutableIntStateOf(ext.optInt("announcement_mode")) }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text(fields.getValue(key)) }, text = {
-            OutlinedTextField(value, { value = it }, singleLine = key != "announcement", label = { Text(if (key == "invite") "好友数字用户 ID" else fields.getValue(key)) })
-        }, confirmButton = { TextButton(enabled = when (key) {
-            "invite" -> (value.trim().toLongOrNull() ?: 0) > 0
-            "title" -> value.isNotBlank()
-            else -> true
-        }, onClick = {
-            editing = null
+            Column {
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                OutlinedTextField(value, { value = it }, singleLine = key != "announcement", label = { Text(fields.getValue(key)) }, enabled = !busy)
+                if (key == "announcement") Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(announcementMode == 2, { announcementMode = if (it) 2 else 0 }, enabled = !busy)
+                    Text("设为必读公告")
+                }
+            }
+        }, confirmButton = { TextButton(enabled = !busy && (key != "title" || value.isNotBlank()), onClick = {
             when (key) {
-                "invite" -> update(params().put("user_ids", JSONArray().put(value.trim().toLong())), "chats.invite")
                 "group_nick" -> update(params().put(key, value.trim()), "chats.updateMember")
+                "announcement" -> update(params().put(key, value.trim()).put("announcement_mode", announcementMode))
                 else -> update(params().put(key, value.trim()))
             }
         }) { Text("确定") } }, dismissButton = { TextButton({ editing = null }) { Text("取消") } })
@@ -250,7 +277,7 @@ private fun OldGroupContent(access: OldAccess, chat: Long, groupName: String, ow
                 confirm = null
                 execute {
                     access.call(op.method, op.params)
-                    if (op.method in setOf("chats.dissolve", "chats.leave")) onLeave() else refresh()
+                    if (op.method in setOf("chats.dissolve", "chats.leave")) onLeave() else reload()
                 }
             }) { Text("确认") } }, dismissButton = { TextButton({ confirm = null }) { Text("取消") } })
     }

@@ -44,7 +44,7 @@ class SettingsActivity : AccountActivity() {
 private data class Section(val title: String, val summary: String, val icon: ImageVector)
 private val categories = listOf(
     Section("外观", "主题、动态取色、字体与组件大小", Icons.Default.Palette),
-    Section("聊天与交互", "动画、消息长按菜单、左右滑动引用与消息滑动方向", Icons.Default.Forum),
+    Section("聊天与交互", "动画、消息菜单、滑动引用与引用消息直接跳转", Icons.Default.Forum),
     Section("界面布局", "导航栏、聊天顶栏、输入栏、表情与群成员标识", Icons.Default.Tune),
     Section("网络与通知", "消息通知、后台接收、通知栏回复与省流量模式", Icons.Default.Notifications),
     Section("关于", "应用版本与系统应用信息", Icons.Default.Info)
@@ -105,6 +105,7 @@ private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open:
                     { Preference("chat_settings", "enable_chat_context_menu", Icons.Default.Menu, "聊天消息下拉菜单", "长按消息时显示操作菜单") },
                     { Preference("chat_settings", "show_all_message_menu_items", Icons.Default.UnfoldMore, "展开所有菜单项", "直接显示更多消息操作", false) },
                     { Preference("chat_settings", "enable_swipe_to_quote", Icons.Default.Reply, "滑动引用", "在消息气泡上滑动即可引用") },
+                    { Preference("chat_settings", "quote_click_direct_jump", Icons.Default.MyLocation, "引用消息直接跳转", "点击引用内容时在聊天中定位并高亮原消息；关闭后打开引用详情") },
                     { SwipeDirection() },
                     { Preference("chat_settings", "auto_collapse_long_messages", Icons.Default.UnfoldLess, "长文自动折叠", "收起较长的消息，点按后展开") }
                 ))
