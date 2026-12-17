@@ -88,7 +88,9 @@ internal class MiniPlatform(
      */
     fun setForeground(visible: Boolean) = synchronized(activeLock) {
         foreground = visible
-        if (loggedIn()) provider.setActiveChat(if (visible) activeChat?.let { "$owner:${it.id}" } else null)
+        if (loggedIn()) activeChat?.let {
+            if (visible) provider.setActiveChat("$owner:${it.id}") else provider.clearActiveChat("$owner:${it.id}")
+        }
     }
 
     fun install(host: LuaTable) {
@@ -419,8 +421,10 @@ internal class MiniPlatform(
             val next = if (p.optString("id").isBlank()) null else chat(p.getString("type"), p.getString("id"))
             synchronized(activeLock) {
                 requireOwner()
+                val previous = activeChat
                 activeChat = next
-                provider.setActiveChat(if (foreground) next?.let { "$owner:${it.id}" } else null)
+                if (foreground && next != null) provider.setActiveChat("$owner:${next.id}")
+                else previous?.let { provider.clearActiveChat("$owner:${it.id}") }
             }
             if (next != null) {
                 if (watched.size < 32) watched.add(next)
@@ -712,7 +716,9 @@ internal class MiniPlatform(
 
     override fun close() {
         synchronized(activeLock) {
-            if (foreground && provider.account.value == owner && activeChat != null) runCatching { provider.setActiveChat(null) }
+            if (foreground && provider.account.value == owner) activeChat?.let { chat ->
+                runCatching { provider.clearActiveChat("$owner:${chat.id}") }
+            }
             activeChat = null
             foreground = false
             closed = true

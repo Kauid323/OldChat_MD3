@@ -18,6 +18,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -51,7 +52,9 @@ class ChatViewModel @Inject constructor(
     fun detailAccess(chat: String) = provider.access(chat)
 
     // Each visit has its own identity, even when switching from A to B and back to A.
-    private class Chat(val id: String, val type: Int, val user: String)
+    private class Chat(val id: String, val type: Int, val user: String) {
+        val headReady = CompletableDeferred<Unit>()
+    }
     private var current: Chat? = null
     private fun Chat.active() = current === this && providerAccount.value == user
     private val pagingChat = MutableStateFlow<Chat?>(null)
@@ -102,7 +105,7 @@ class ChatViewModel @Inject constructor(
                 maxSize = 100
             ),
             pagingSourceFactory = {
-                ProviderHistorySource(provider, chat.id, chat.type, initialWindow).also {
+                ProviderHistorySource(provider, chat.id, chat.type, initialWindow) { chat.headReady.await() }.also {
                     initialWindow = false
                     if (pagingChat.value === chat) pagingSource = it
                 }
@@ -134,6 +137,15 @@ class ChatViewModel @Inject constructor(
 
     fun refreshLatestMessages() {
         pagingSource?.invalidate()
+    }
+
+    fun setChatVisible(chatId: String, visible: Boolean) {
+        if (!visible) {
+            provider.clearActiveChat(chatId)
+            return
+        }
+        val chat = current?.takeIf { it.id == chatId } ?: return
+        if (chat.active()) provider.setActiveChat(chatId)
     }
 
     fun updateLoadedPagedMessages(messages: List<ChatMessage>, clearIfEmpty: Boolean = false) {
@@ -179,6 +191,8 @@ class ChatViewModel @Inject constructor(
         }
         // Load roles independently from message state; transient failures keep the last known roles.
         com.yhchat.oldchat.cache.Reads.localOnly { refresh() }
+        // A cold group-members request must not occupy the newest-message RPC channel first.
+        chat.headReady.await()
         provider.updates(chatId).collect {
             if (!chat.active()) return@collect
             refresh()
@@ -188,10 +202,15 @@ class ChatViewModel @Inject constructor(
     /** Collected by ChatScreen only while the conversation is resumed. */
     suspend fun observeProvider(chatId: String, chatType: Int, visibleRows: () -> List<ChatMessage>) {
         val chat = current?.takeIf { it.id == chatId && it.type == chatType } ?: return
+        var newestFirst = true
+        var backfill: Job? = null
+        try {
         provider.updates(chatId).collect {
             if (!chat.active()) return@collect
             try {
-                val page = provider.history(chatId, chatType, null)
+                val page = if (newestFirst) provider.refreshHistoryHead(chatId, chatType)
+                    else provider.history(chatId, chatType, null)
+                newestFirst = false
                 if (!chat.active()) return@collect
                 val latest = page.maxOfOrNull { it.msgSeq ?: 0L } ?: 0L
                 val previous = latestSequence
@@ -207,6 +226,13 @@ class ChatViewModel @Inject constructor(
                     latestSequence = latest
                     autoCollapse(page)
                     state.update { it.copy(newMessageReceived = true) }
+                }
+                chat.headReady.complete(Unit)
+                // Publish the newest window before independent IO workers fill disk history.
+                if (backfill == null) backfill = viewModelScope.launch {
+                    try { provider.warmHistory(chatId) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Saved history remains usable; scrolling can retry a missing page. */ }
                 }
                 if (latest > readSequence) {
                     provider.markRead(chatId, latest)
@@ -232,8 +258,12 @@ class ChatViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                chat.headReady.complete(Unit)
                 if (chat.active()) state.update { it.copy(error = e.message ?: "接收消息失败") }
             }
+        }
+        } finally {
+            backfill?.cancel()
         }
     }
 

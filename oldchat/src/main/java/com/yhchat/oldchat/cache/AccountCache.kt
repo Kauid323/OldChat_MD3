@@ -3,42 +3,68 @@ package com.yhchat.oldchat.cache
 import com.yhchat.oldchat.Rpc
 import com.yhchat.oldchat.RpcException
 import com.yhchat.oldchat.api.rows
+import com.yhchat.oldchat.wire.OldChatTransport
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal object Reads {
-    enum class Mode { Local, Refresh }
+    enum class Mode { Local, Refresh, StrictRefresh }
     private val mode = ThreadLocal<Mode>()
     val local get() = mode.get() == Mode.Local
-    val refresh get() = mode.get() == Mode.Refresh
+    val refresh get() = mode.get() == Mode.Refresh || mode.get() == Mode.StrictRefresh
+    val strict get() = mode.get() == Mode.StrictRefresh
     suspend fun <T> localOnly(block: suspend () -> T): T? = try {
         withContext(mode.asContextElement(Mode.Local)) { block() }
     } catch (_: Missing) { null }
     suspend fun <T> force(block: suspend () -> T): T = withContext(mode.asContextElement(Mode.Refresh)) { block() }
+    suspend fun <T> strictRefresh(block: suspend () -> T): T = withContext(mode.asContextElement(Mode.StrictRefresh)) { block() }
     class Missing : IOException("本地尚无记录")
 }
 
 internal const val ACCOUNT_TTL = 15 * 60_000L
 internal fun rewardDay(time: Long) = (time + 8 * 3600_000L) / 86_400_000L
 
-/** One instance per authenticated account. The transport already serializes RPC. Local-only
- * rendering must never wait behind an outstanding network call. Credentials stay in Session. */
+/** One instance per authenticated account. Request gates coalesce resource refreshes;
+ * socket persistence never takes a request gate or waits for network I/O. */
 internal class AccountCache(
     val store: LocalStore, private val network: Rpc, private val now: () -> Long = System::currentTimeMillis
 ) : Rpc {
     val resources = Resources(store)
     private val lock = Any()
-    private val retryAfter = mutableMapOf<String, Long>()
+    private val requestLocks = Array(64) { Any() }
+    private val retryAfter = ConcurrentHashMap<String, Long>()
+    private val revisions = ConcurrentHashMap<String, AtomicLong>()
+    private val historyEpochs = ConcurrentHashMap<Long, AtomicLong>()
+    private val warmLock = Mutex()
     @Volatile var profileRevision = 0L
         private set
-    private fun history(chat: Long) = Timeline(store, "history/$chat", chat)
+    private fun history(chat: Long) = MessageTimeline(store, "history/$chat", chat)
     private fun feed(scope: String) = Timeline(store, "posts/$scope")
     private fun stamp(key: String) = "timestamps/$key"
     private fun mark(key: String) { store.save(stamp(key), JSONObject().put("time", now())) }
-    private fun dirty(key: String) { store.remove(stamp(key)); retryAfter.remove(key) }
+    private fun revision(key: String): Long {
+        var path = ""
+        return key.split('/').sumOf { part ->
+            path = if (path.isEmpty()) part else "$path/$part"
+            revisions[path]?.get() ?: 0L
+        }
+    }
+    private fun dirty(key: String) {
+        revisions.getOrPut(key) { AtomicLong() }.incrementAndGet()
+        store.remove(stamp(key)); retryAfter.remove(key)
+    }
     private fun fresh(key: String, ttl: Long): Boolean {
         val time = store.read(stamp(key))?.optLong("time") ?: return false
         val current = now()
@@ -49,9 +75,14 @@ internal class AccountCache(
     private fun read(key: String, ttl: Long, saved: JSONObject?, force: Boolean = false, sync: () -> JSONObject): JSONObject {
         if (Reads.local) return saved ?: throw Reads.Missing()
         if (saved != null && !force && !Reads.refresh && (fresh(key, ttl) || (retryAfter[key] ?: 0L) > now())) return saved
+        val version = revision(key)
         return try {
-            sync().also { mark(key); retryAfter.remove(key) }
+            sync().also { synchronized(lock) {
+                if (version == revision(key)) mark(key)
+                retryAfter.remove(key)
+            } }
         } catch (e: IOException) {
+            if (e is Reads.Missing || Reads.strict) throw e
             // Access revocation, invalid sessions and business errors must be surfaced.
             if (e is RpcException && !e.code.startsWith("HTTP_5") && e.code != "FLOOD_WAIT") throw e
             if (saved == null) throw e
@@ -62,7 +93,13 @@ internal class AccountCache(
 
     override fun call(method: String, params: JSONObject, token: String?): JSONObject {
         if (Reads.local) return dispatch(method, params, token)
-        return synchronized(lock) { dispatch(method, params, token) }
+        val key = when (method) {
+            "messages.getHistory" -> "history/${params.optLong("chat_id")}"
+            "dialogs.get" -> "dialogs"
+            "chat.members.diff" -> "members/${params.optLong("chat_id")}"
+            else -> "$method/${digest(params.toString())}"
+        }
+        return synchronized(requestLocks[(key.hashCode() and Int.MAX_VALUE) % requestLocks.size]) { dispatch(method, params, token) }
     }
 
     private fun dispatch(method: String, p: JSONObject, token: String?): JSONObject {
@@ -71,16 +108,32 @@ internal class AccountCache(
             if (Reads.local) throw Reads.Missing()
             return network.call(method, args, token)
         }
-        fun snapshot(key: String, ttl: Long) = read(key, ttl, store.read(key)) {
-            remote().also { store.save(key, it) }
+        fun snapshot(key: String, ttl: Long): JSONObject {
+            val version = revision(key)
+            return read(key, ttl, store.read(key)) {
+                remote().also { result -> synchronized(lock) {
+                    if (version == revision(key)) store.save(key, result)
+                } }
+            }
         }
         return when (method) {
             "dialogs.get" -> {
                 val old = store.read("dialogs")
+                val version = revision("dialogs")
                 read("dialogs", 12_000, old) {
-                    val cursor = old?.optLong("_cursor") ?: 0L
+                    // A forced refresh is also the recovery path after updates
+                    // retention was exceeded: do not resume from the stale delta cursor.
+                    val cursor = if (Reads.refresh) 0L else old?.optLong("_cursor") ?: 0L
                     val delta = remote(JSONObject(p.toString()).put("since_ms", cursor))
-                    val merged = old?.rows("dialogs").orEmpty().associateByTo(linkedMapOf()) { it.optLong("chat_id") }
+                    synchronized(lock) {
+                    // An event/read/recall while this request was in flight wins. The
+                    // invalidated timestamp makes the next read fetch another delta.
+                    val current = store.read("dialogs")
+                    if (version != revision("dialogs") && current != null) {
+                        if (Reads.strict) throw IOException("会话状态在刷新中变化，请重试")
+                        return@synchronized current
+                    }
+                    val merged = current?.rows("dialogs").orEmpty().associateByTo(linkedMapOf()) { it.optLong("chat_id") }
                     var next = cursor
                     for (row in delta.rows("dialogs")) {
                         val id = row.optLong("chat_id")
@@ -99,15 +152,19 @@ internal class AccountCache(
                     JSONObject().put("dialogs", JSONArray(merged.values)).put("_cursor", next).also {
                         if (old == null || delta.rows("dialogs").isNotEmpty()) store.save("dialogs", it)
                     }
+                    }
                 }
             }
             "chat.members.diff" -> {
                 val key = "members/$chat"
                 val old = store.read(key)
+                val version = revision(key)
                 val cursor = old?.optLong("next_ver") ?: 0L
                 val more = p.optLong("since_ver") > 0 && old?.optBoolean("has_more") == true
                 read(key, 120_000L, old, more) {
                     val delta = remote(JSONObject(p.toString()).put("since_ver", cursor))
+                    synchronized(lock) {
+                    if (version != revision(key) && store.read(key) != null) return@synchronized checkNotNull(store.read(key))
                     val reset = delta.optBoolean("reset") || delta.optBoolean("full")
                     fun merge(field: String): MutableMap<Long, JSONObject> {
                         val prior = if (reset) emptyList() else old?.rows(field).orEmpty()
@@ -127,42 +184,56 @@ internal class AccountCache(
                         .put("next_ver", if (reset) next else maxOf(cursor, next))
                         .put("has_more", delta.optBoolean("has_more") && (reset || next > cursor))
                         .also { store.save(key, it) }
+                    }
                 }
             }
-            "messages.getHistory", "moments.feed", "moments.user" -> {
-                val messages = method == "messages.getHistory"
-                val timeline = if (messages) history(chat) else feed(if (method == "moments.user") "user-${p.getLong("user_id")}"
-                    else if (p.optString("scope") == "friends") "friends" else "all")
-                val before = p.optLong(if (messages) "anchor_seq" else "before_id")
+            "messages.getHistory" -> {
+                val timeline = history(chat)
+                val epoch = historyEpochs[chat]?.get() ?: 0L
+                val editVersion = timeline.editVersion()
+                val before = p.optLong("anchor_seq")
                 val limit = p.getInt("limit")
                 val saved = timeline.page(before, limit)
+                if (before > 0 && saved?.optBoolean("_complete") == true) return saved
+                val key = timeline.folder + if (before > 0) "/$before" else ""
+                read(key, 12_000, saved, saved?.optBoolean("_complete") != true) {
+                    // Always ask for the latest page first. Disconnected ranges and
+                    // old history are filled separately after the caller renders it.
+                    val args = JSONObject(p.toString()).put("dir", "before")
+                    if (before == 0L) args.remove("anchor_seq")
+                    val page = remote(args)
+                    synchronized(lock) {
+                        if ((historyEpochs[chat]?.get() ?: 0L) != epoch) throw Reads.Missing()
+                        timeline.put(before, page, limit, editVersion)
+                    }
+                    timeline.page(before, limit) ?: page
+                }
+            }
+            "moments.feed", "moments.user" -> {
+                val timeline = feed(if (method == "moments.user") "user-${p.getLong("user_id")}"
+                    else if (p.optString("scope") == "friends") "friends" else "all")
+                val before = p.optLong("before_id")
+                val limit = p.getInt("limit")
+                val version = revision(timeline.folder)
+                val saved = synchronized(lock) { timeline.page(before, limit) }
                 if (before > 0 && saved != null) {
-                    if (messages || Reads.local || saved.optBoolean("_end") || timeline.rows(saved).size >= limit) return saved
+                    if (Reads.local || saved.optBoolean("_end") || timeline.rows(saved).size >= limit) return saved
                     val boundary = timeline.rows(saved).lastOrNull()?.optLong("id") ?: before
                     if (boundary < before) return read("${timeline.folder}/$boundary", 0, saved) {
-                        timeline.put(boundary, remote(JSONObject(p.toString()).put("before_id", boundary)), limit)
-                        timeline.page(before, limit) ?: saved
+                        val page = remote(JSONObject(p.toString()).put("before_id", boundary))
+                        synchronized(lock) {
+                            if (version == revision(timeline.folder)) timeline.put(boundary, page, limit)
+                            timeline.page(before, limit) ?: saved
+                        }
                     }
                 }
                 val key = timeline.folder
-                read(key + if (before > 0) "/$before" else "", if (messages) 12_000 else 90_000, saved) {
-                    var anchor = if (messages && before == 0L) timeline.max(saved) else 0L
-                    if (anchor > 0) {
-                        // Each page commits its own high-water mark. A disconnect resumes at the last committed row.
-                        for (i in 0 until 10) {
-                            val after = JSONObject(p.toString()).put("dir", "after").put("anchor_seq", anchor).put("limit", 100)
-                            val delta = remote(after)
-                            val next = timeline.max(delta)
-                            if (next <= anchor) break
-                            timeline.put(0, delta, limit, appendNew = true)
-                            anchor = next
-                            if (!delta.optBoolean("has_more", timeline.rows(delta).size >= 100)) break
-                        }
-                    } else {
-                        val page = remote()
-                        timeline.put(before, page, limit)
+                read(key + if (before > 0) "/$before" else "", 90_000, saved) {
+                    val page = remote()
+                    synchronized(lock) {
+                        if (version == revision(timeline.folder)) timeline.put(before, page, limit)
+                        timeline.page(before, limit) ?: page
                     }
-                    timeline.page(before, limit) ?: JSONObject()
                 }
             }
             "messages.search" -> snapshot("queries/$chat/${digest(method + p)}", 300_000)
@@ -185,7 +256,8 @@ internal class AccountCache(
                 val key = "read/$chat"
                 if ((store.read(key)?.optLong("seq") ?: 0L) >= seq) return JSONObject()
                 remote().also { afterWrite {
-                    store.save(key, JSONObject().put("seq", seq))
+                    store.save(key, JSONObject().put("seq", maxOf(seq, store.read(key)?.optLong("seq") ?: 0L)))
+                    dirty("dialogs")
                     dialog(chat) { if (it.optLong("top_seq") <= seq) it.put("unread", 0).put("mentions", 0) }
                 } }
             }
@@ -195,7 +267,7 @@ internal class AccountCache(
 
     // A local I/O failure after the server committed must never turn into a duplicate send.
     private inline fun afterWrite(action: () -> Unit) {
-        try { action() } catch (_: IOException) { } catch (_: org.json.JSONException) { }
+        try { synchronized(lock) { action() } } catch (_: IOException) { } catch (_: org.json.JSONException) { }
     }
 
     private fun dialog(chat: Long, change: (JSONObject) -> Unit) {
@@ -205,17 +277,23 @@ internal class AccountCache(
         store.save("dialogs", old)
     }
 
-    private fun clearFolder(folder: String) { store.keys(folder).forEach { store.remove("$folder/$it") } }
+    private fun clearFolder(folder: String) {
+        dirty(folder)
+        store.keys(folder).forEach { store.remove("$folder/$it") }
+    }
     private fun newFile(chat: Long) {
         for (key in store.keys("files/$chat")) if (key.startsWith("0-")) dirty("files/$chat/$key")
     }
     private fun revoke(chat: Long) {
+        historyEpochs.getOrPut(chat) { AtomicLong() }.incrementAndGet()
+        dirty("history/$chat")
         store.remove("members/$chat")
         store.remove("info/$chat")
-        clearFolder("history/$chat")
+        store.transaction { clearFolder("history/$chat") }
         clearFolder("queries/$chat")
         clearFolder("files/$chat")
         store.remove("read/$chat")
+        store.remove("outbox-read/$chat")
     }
     private fun scopes() = store.keys("timestamps/posts").toSet() + setOf("all", "friends", "user-${store.owner}")
     private fun changeMoment(method: String, p: JSONObject, result: JSONObject) {
@@ -258,8 +336,12 @@ internal class AccountCache(
                 if (p.optInt("type") == 4) newFile(chat)
             }
             method == "messages.delete" -> edit(chat, p, true)
-            method == "dialogs.setSettings" -> dialog(chat) { it.put("folded", p.optBoolean("folded")).put("muted", p.optBoolean("muted")) }
+            method == "dialogs.setSettings" -> {
+                dirty("dialogs")
+                dialog(chat) { it.put("folded", p.optBoolean("folded")).put("muted", p.optBoolean("muted")) }
+            }
             method == "chats.leave" || method == "chats.dissolve" -> {
+                dirty("dialogs")
                 val old = store.read("dialogs")
                 if (old != null) store.save("dialogs", old.put("dialogs", JSONArray(old.rows("dialogs").filterNot { it.optLong("chat_id") == chat })))
                 revoke(chat)
@@ -280,14 +362,8 @@ internal class AccountCache(
 
     private fun edit(chat: Long, p: JSONObject, deleted: Boolean) {
         val seq = p.optLong("seq")
-        history(chat).change(seq) { row ->
-            val message = row.message()
-            if (deleted) {
-                message.put("deleted", true).put("body", "")
-                message.remove("media_id")
-            } else if (!message.optBoolean("deleted")) message.put("body", p.optString("body"))
-            true
-        }
+        history(chat).edit(seq, p.optString("body"), deleted)
+        dirty("dialogs")
         clearFolder("queries/$chat")
         if (deleted) for (key in store.keys("files/$chat")) {
             val page = store.read("files/$chat/$key") ?: continue
@@ -301,41 +377,132 @@ internal class AccountCache(
     }
 
     fun event(frame: JSONObject) = synchronized(lock) {
-        afterWrite {
-            val chat = frame.optLong("chat_id")
-            when (frame.optString("type")) {
-                "msg_edit", "msg_delete" -> edit(chat, frame, frame.optString("type") == "msg_delete")
-                "msg", "chat" -> incoming(chat, frame)
-                "upd" -> for (event in frame.rows("events")) {
-                    val data = event.optJSONObject("payload") ?: continue
-                    val id = event.optLong("chat_id").takeIf { it > 0 } ?: data.optLong("chat_id", data.message().optLong("chat_id"))
-                    when (event.optInt("kind")) {
-                        1 -> incoming(id, data)
-                        6 -> changed("chats.leave", JSONObject().put("chat_id", id), JSONObject())
-                        7 -> if (data.optString("src") == "dialog_settings") changed("dialogs.setSettings", data.put("chat_id", id), JSONObject())
-                        8 -> when (data.optString("event")) {
-                            "moment_notify" -> scopes().forEach { dirty("posts/$it") }
-                            "friend_request", "friend_accepted" -> dirty("friends")
-                            else -> { dirty("members/$id"); dirty("info/$id"); dirty("dialogs") }
+        // Replay's pts may advance only after this succeeds. Unlike a local cache
+        // update after a committed send, event persistence errors must propagate.
+        val chat = frame.optLong("chat_id").takeIf { it > 0 }
+            ?: frame.optJSONObject("message")?.optLong("chat_id") ?: 0L
+        when (frame.optString("type")) {
+            "msg_edit", "msg_delete" -> edit(chat, frame, frame.optString("type") == "msg_delete")
+            "msg", "chat" -> incoming(chat, frame)
+            "upd" -> for (event in frame.rows("events")) {
+                val data = event.optJSONObject("payload") ?: continue
+                val id = event.optLong("chat_id").takeIf { it > 0 } ?: data.optLong("chat_id", data.message().optLong("chat_id"))
+                when (event.optInt("kind")) {
+                    1 -> incoming(id, data)
+                    2 -> if (id > 0) {
+                        // Our account read this conversation on another device.
+                        // The original protocol need not attach a sequence at all.
+                        val knownTop = store.read("dialogs")?.rows("dialogs")
+                            ?.firstOrNull { it.optLong("chat_id") == id }?.optLong("top_seq") ?: 0L
+                        val explicit = maxOf(data.optLong("read_seq"), data.optLong("max_seq"))
+                        val seq = if (explicit > 0) explicit else knownTop
+                        if (seq > 0) {
+                            val key = "read/$id"
+                            store.save(key, JSONObject().put("seq", maxOf(seq, store.read(key)?.optLong("seq") ?: 0L)))
                         }
+                        dirty("dialogs")
+                        dialog(id) { it.put("unread", 0).put("mentions", 0) }
+                    }
+                    3 -> if (id > 0 && data.optLong("read_seq") > 0) {
+                        // The peer read our outbox; this must not clear our inbox.
+                        val key = "outbox-read/$id"
+                        store.save(key, JSONObject().put("seq", maxOf(data.optLong("read_seq"), store.read(key)?.optLong("seq") ?: 0L)))
+                    }
+                    6 -> changed("chats.leave", JSONObject().put("chat_id", id), JSONObject())
+                    7 -> if (data.optString("src") == "dialog_settings") changed("dialogs.setSettings", data.put("chat_id", id), JSONObject())
+                    8 -> when (data.optString("event")) {
+                        "moment_notify" -> scopes().forEach { dirty("posts/$it") }
+                        "friend_request", "friend_accepted" -> dirty("friends")
+                        else -> { dirty("members/$id"); dirty("info/$id"); dirty("dialogs") }
                     }
                 }
             }
+            else -> Unit
         }
     }
     private fun incoming(chat: Long, frame: JSONObject) {
         dirty("dialogs")
         if (chat <= 0) return
         val messages = history(chat)
-        val high = messages.max(messages.head())
-        val item = frame.optJSONObject("message")
+        val item = frame.optJSONObject("message") ?: frame.takeIf { it.optLong("seq") > 0 }
         val seq = item?.optLong("seq") ?: frame.optLong("top_seq")
-        if (high > 0 && seq == high + 1 && item != null && item.optLong("chat_id", chat) == chat) {
+        if (seq > 0 && item != null && item.optLong("chat_id", chat) == chat) {
             val row = JSONObject().put("message", item).put("sender", frame.optJSONObject("sender"))
-            messages.put(0, JSONObject().put("messages", JSONArray().put(row)), 30, true)
-            mark(messages.folder)
-        } else if (seq > high || seq == 0L) dirty(messages.folder)
+            messages.incoming(row)
+        }
+        // A push says nothing about unseen messages between persisted islands and
+        // does not make the latest-page network timestamp fresh.
+        dirty(messages.folder)
         if (item?.optInt("type") == 4) newFile(chat)
         clearFolder("queries/$chat")
+    }
+
+    /** One forced latest-page request, independent of the background history channels.
+     * Never parse media here; callers can publish/parse this raw page as usual. */
+    suspend fun refreshHistoryHead(
+        chat: Long, token: String, limit: Int = 30, checkActive: () -> Unit = {}
+    ): JSONObject = withContext(Dispatchers.IO) {
+        require(chat > 0)
+        val size = limit.coerceIn(1, 100)
+        currentCoroutineContext().ensureActive()
+        checkActive()
+        val epoch = historyEpochs[chat]?.get() ?: 0L
+        val version = revision("history/$chat")
+        val editVersion = history(chat).editVersion()
+        val page = network.call("messages.getHistory", JSONObject().put("chat_id", chat)
+            .put("dir", "before").put("limit", size), token)
+        currentCoroutineContext().ensureActive()
+        checkActive()
+        synchronized(lock) {
+            if ((historyEpochs[chat]?.get() ?: 0L) != epoch) throw Reads.Missing()
+            history(chat).put(0, page, size, editVersion)
+            if (version == revision("history/$chat")) mark("history/$chat")
+        }
+        history(chat).page(0, size) ?: page
+    }
+
+    /** Raw-page backfill only: no media resolution, no foreground request gate.
+     * The caller starts this AFTER the latest page was delivered and supplies its
+     * account/coroutine check. Two independent Noise channels bound network work. */
+    suspend fun warmHistory(
+        chat: Long, token: String, workers: Int = 2, maxPages: Int = 20,
+        checkActive: () -> Unit = {}, onPage: suspend () -> Unit = {}
+    ) = warmLock.withLock {
+        require(chat > 0)
+        val timeline = history(chat)
+        val epoch = historyEpochs[chat]?.get() ?: 0L
+        val planning = Any()
+        val inFlight = mutableSetOf<Long>()
+        val attempted = mutableSetOf<Long>()
+        var remaining = maxPages.coerceAtLeast(0)
+        coroutineScope {
+            repeat(workers.coerceIn(1, 2)) { worker -> launch(Dispatchers.IO) {
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    checkActive()
+                    val anchor = synchronized(planning) {
+                        if (remaining <= 0) null else timeline.backfillAnchors()
+                            .firstOrNull { it !in inFlight && it !in attempted }?.also {
+                                inFlight += it; attempted += it; remaining--
+                            }
+                    } ?: break
+                    try {
+                        val args = JSONObject().put("chat_id", chat).put("dir", "before")
+                            .put("anchor_seq", anchor).put("limit", 100)
+                        val editVersion = timeline.editVersion()
+                        val page = if (network is OldChatTransport) network.history(worker, args, token)
+                            else network.call("messages.getHistory", args, token)
+                        currentCoroutineContext().ensureActive()
+                        checkActive()
+                        synchronized(lock) {
+                            checkActive()
+                            if ((historyEpochs[chat]?.get() ?: 0L) != epoch) throw Reads.Missing()
+                            timeline.put(anchor, page, 100, editVersion)
+                        }
+                        onPage()
+                    } finally { synchronized(planning) { inFlight -= anchor } }
+                }
+            } }
+        }
     }
 }

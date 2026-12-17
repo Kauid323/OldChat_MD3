@@ -49,14 +49,14 @@ class OldChatSocket {
         current.socket?.send(current.noise.seal(payload.toString().encodeToByteArray()).toByteString()) == true
     }
 
-    fun events(token: String): Flow<JSONObject> = callbackFlow<JSONObject> {
+    fun events(token: String, pts: Long = 0L): Flow<JSONObject> = callbackFlow<JSONObject> {
         val noise = transport.socketSession()
         ensureActive()
         val current = Connection(token, noise)
         synchronized(sendLock) { connection = current }
         val ready = CompletableDeferred<Unit>()
         val hello = JSONObject().put("type", "hello").put("token", token)
-            .put("pts", 0L).put("foreground", true)
+            .put("pts", pts.coerceAtLeast(0L)).put("foreground", true)
         val greeting = noise.seal(hello.toString().encodeToByteArray()).toByteString()
         val request = Request.Builder().url("$OLDCHAT_ORIGIN/v3/ws").build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {

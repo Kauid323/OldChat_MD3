@@ -12,6 +12,7 @@ import dagger.hilt.components.SingletonComponent
 import com.yhchat.oldchat.wire.OldChatTransport
 import com.yhchat.oldchat.cache.AccountCache
 import com.yhchat.oldchat.cache.LocalStore
+import com.yhchat.canary.messaging.notifications.ChatNotifications
 import com.yhchat.oldchat.api.Moment
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
@@ -34,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
@@ -42,20 +44,22 @@ import com.yhchat.oldchat.wire.OldChatSocket
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
 object MessagingModule {
     @Provides @Singleton
-    fun provideChatProvider(@ApplicationContext context: Context): ChatProvider =
-        OldChatProvider(OldChatTransport(), OldChatSessionStore(context), context)
+    fun provideChatProvider(@ApplicationContext context: Context, notifications: ChatNotifications): ChatProvider =
+        OldChatProvider(OldChatTransport(), OldChatSessionStore(context), context, notifications)
 }
 
 internal class OldChatProvider(
     private val transport: OldChatTransport,
     private val store: OldChatSessionStore,
-    private val context: Context
+    private val context: Context,
+    private val notifications: ChatNotifications = ChatNotifications(context)
 ) : ChatProvider {
     private val active = MutableStateFlow<String?>(null)
     override val account = active.asStateFlow()
@@ -81,27 +85,105 @@ internal class OldChatProvider(
     }
     private var activeRead: ActiveRead? = null
 
-    // One connection for the foreground list and any open chat, including split screen.
+    // One account-bound connection shared by the UI and the background receiving service.
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val changes = sessions.flatMapLatest { current ->
-        if (current == null) emptyFlow<Update>() else flow<Update> {
+        if (current == null) emptyFlow<Update>() else channelFlow<Update> {
+            val sync = AccountMessageSync()
+            val syncRequests = Channel<Unit>(Channel.CONFLATED)
+            val syncContext = currentCoroutineContext()
+            fun initialBaseline(): Boolean {
+                val cursor = current.cache.store.read("sync/pts")
+                return cursor == null || cursor.optBoolean("initial_baseline", false)
+            }
+            val baseline = AtomicBoolean(initialBaseline())
+            fun checkSyncActive() {
+                syncContext.ensureActive()
+                check(session === current) { "旧聊账号已切换" }
+            }
+            fun persisted(frame: JSONObject, notify: Boolean) {
+                checkSyncActive()
+                current.cache.event(frame)
+                synchronized(typingLock) {
+                    if (notify && session === current) notifications.receivedFrame(current.key, current.userId, frame, current.cache.store)
+                }
+                updateTyping(current, frame)
+                if (notify) readActiveIncoming(current, frame)
+            }
+            launch {
+                for (ignored in syncRequests) {
+                    try {
+                        checkSyncActive()
+                        if (current.cache.store.read("dialogs") == null || notifications.hasPendingDialogs(current.key)) {
+                            com.yhchat.oldchat.cache.Reads.force { current.api.dialogs(current) }
+                            checkSyncActive()
+                            synchronized(typingLock) {
+                                if (session === current) notifications.onDialogsChanged(current.key, current.cache.store)
+                            }
+                        }
+                        val result = sync.catchUp(current, ::checkSyncActive, ::persisted) { notify ->
+                            // A server-trimmed update log must be recovered before committing its new pts.
+                            val dialogs = com.yhchat.oldchat.cache.Reads.strictRefresh { current.api.dialogs(current) }
+                            for (dialog in dialogs.filter { it.unread > 0 }) {
+                                checkSyncActive()
+                                val page = current.cache.refreshHistoryHead(dialog.id, current.token, checkActive = ::checkSyncActive)
+                                if (notify) for (row in page.rows("messages").sortedBy { (it.optJSONObject("message") ?: it).optLong("seq") }) {
+                                    val frame = JSONObject().put("type", "msg").put("chat_id", dialog.id)
+                                        .put("message", row.optJSONObject("message") ?: row)
+                                        .put("sender", row.optJSONObject("sender"))
+                                    synchronized(typingLock) {
+                                        if (session === current) notifications.receivedFrame(current.key, current.userId, frame, current.cache.store)
+                                    }
+                                }
+                            }
+                            checkSyncActive()
+                            synchronized(typingLock) {
+                                if (session === current) notifications.onDialogsChanged(current.key, current.cache.store)
+                            }
+                        }
+                        baseline.set(initialBaseline())
+                        if (session === current) send(Update(current, null))
+                        if (result.hasMore) {
+                            delay(1_000L)
+                            syncRequests.trySend(Unit)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: RpcException) {
+                        if (e.code == "UNAUTHORIZED") expire(current)
+                    } catch (_: Exception) {
+                        // The durable pts stays at the last committed batch. The next tick retries reads.
+                    }
+                }
+            }
+            launch {
+                while (isActive) { delay(60_000L); syncRequests.trySend(Unit) }
+            }
             var backoff = 1_000L
             try {
                 while (currentCoroutineContext().isActive && session === current) {
                     try {
-                        socket.events(current.token).catch { error ->
+                        socket.events(current.token, sync.cursor(current)).catch { error ->
                             if (error is RpcException && error.code == "UNAUTHORIZED") expire(current)
                             else if (error !is Exception || error is CancellationException) throw error
                         }.collect { frame ->
                             if (session !== current) return@collect
-                            current.cache.event(frame)
-                            updateTyping(current, frame)
-                            readActiveIncoming(current, frame)
+                            // First-login WS replay follows the same silent baseline as RPC replay.
+                            persisted(frame, !baseline.get())
+                            if (frame.optString("type") in setOf("hello_ok", "upd") || notifications.hasPendingDialogs(current.key)) {
+                                syncRequests.trySend(Unit)
+                            }
                             val chat = frame.optLong("chat_id").takeIf { it > 0 && frame.optString("type") != "upd" }
                             connected.value = current
                             backoff = 1_000L
-                            emit(Update(current, chat))
+                            send(Update(current, chat))
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: RpcException) {
+                        if (e.code == "UNAUTHORIZED") expire(current)
+                    } catch (_: Exception) {
+                        // Disk/network failure: reconnect from the durable cursor instead of losing the receiver.
                     } finally {
                         connected.compareAndSet(current, null)
                     }
@@ -109,6 +191,7 @@ internal class OldChatProvider(
                     backoff = (backoff * 2).coerceAtMost(30_000L)
                 }
             } finally {
+                syncRequests.close()
                 connected.compareAndSet(current, null)
             }
         }
@@ -173,10 +256,14 @@ internal class OldChatProvider(
     override fun setActiveChat(chat: String?) = synchronized(typingLock) {
         val current = session
         if (chat != null) requireChat(current ?: error("请先登录旧聊"), chat)
-        // There is currently no native chat-notification publisher in this host to cancel.
         // Declaring a visible chat alone never marks its pre-existing history as read.
         if (chat != activeChat) activeRead = if (chat == null || current == null) null else ActiveRead(current, chat)
         activeChat = chat
+        notifications.setActiveChat(chat)
+    }
+
+    override fun clearActiveChat(chat: String) = synchronized(typingLock) {
+        if (activeChat == chat) setActiveChat(null)
     }
 
     private fun readActiveIncoming(current: Session, frame: JSONObject) {
@@ -328,6 +415,7 @@ internal class OldChatProvider(
             activeChat = null
             activeRead = null
             sessions.value = value
+            notifications.accountChanged(value?.key)
         }
         active.value = value?.key
     }
@@ -485,6 +573,41 @@ internal class OldChatProvider(
             .toChatMessages(chat, type, account)
     }
 
+    override suspend fun refreshHistoryHead(chat: String, type: Int): List<ChatMessage> = withContext(Dispatchers.IO) {
+        val current = lock.withLock { session } ?: error("请先登录旧聊")
+        requireChat(current, chat)
+        val job = currentCoroutineContext()
+        fun checkActive() {
+            job.ensureActive()
+            check(session === current) { "旧聊账号已切换" }
+        }
+        try {
+            val page = current.cache.refreshHistoryHead(chat.numericId(), current.token, checkActive = ::checkActive)
+            checkActive()
+            val messages = current.api.parsePage(current, chat.numericId(), page).toChatMessages(chat, type, current)
+            checkActive()
+            messages
+        } catch (e: RpcException) {
+            if (e.code == "UNAUTHORIZED") expire(current)
+            throw e
+        }
+    }
+
+    override suspend fun warmHistory(chat: String) = withContext(Dispatchers.IO) {
+        val current = lock.withLock { session } ?: return@withContext
+        requireChat(current, chat)
+        val job = currentCoroutineContext()
+        try {
+            current.cache.warmHistory(chat.numericId(), current.token, checkActive = {
+                job.ensureActive()
+                check(session === current) { "旧聊账号已切换" }
+            })
+        } catch (e: RpcException) {
+            if (e.code == "UNAUTHORIZED") expire(current)
+            throw e
+        }
+    }
+
     override suspend fun refreshAttachments(chat: String, type: Int, sequences: List<Long>) = request(chat) { account ->
         account.api.refreshMedia(account, chat.numericId(), sequences).toChatMessages(chat, type, account)
     }
@@ -550,6 +673,7 @@ internal class OldChatProvider(
         // setSettings writes folded too. Preserve the current setting from the server.
         val dialog = api.dialogs(account).firstOrNull { it.id == chat.numericId() } ?: error("会话不存在")
         api.setMuted(account, dialog, muted)
+        if (muted) notifications.cancelChat(chat)
     }
 
     override suspend fun markConversationRead(chat: String) = request(chat) { account ->
@@ -558,9 +682,13 @@ internal class OldChatProvider(
         val top = api.dialogs(account).firstOrNull { it.id == id }?.topSeq?.takeIf { it > 0 }
             ?: api.history(account, id).firstOrNull()?.seq ?: error("未找到可读消息")
         api.read(account, id, top)
+        notifications.cancelThrough(chat, top)
     }
 
-    override suspend fun markRead(chat: String, sequence: Long) = request(chat) { it.api.read(it, chat.numericId(), sequence) }
+    override suspend fun markRead(chat: String, sequence: Long) = request(chat) {
+        it.api.read(it, chat.numericId(), sequence)
+        notifications.cancelThrough(chat, sequence)
+    }
 
     private fun String.numericId() = substringAfterLast(':').toLong()
 }

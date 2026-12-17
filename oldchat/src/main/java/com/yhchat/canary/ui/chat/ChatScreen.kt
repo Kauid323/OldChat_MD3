@@ -356,11 +356,16 @@ fun ChatScreen(
     LaunchedEffect(chatId, chatType, userId, owner) {
         viewModel.initChat(chatId, chatType, userId)
         owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            viewModel.setChatVisible(chatId, true)
+            try {
             launch { viewModel.observeGroupRoles(chatId, chatType) }
             viewModel.observeProvider(chatId, chatType) {
                 listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
                     latestRows.getOrNull(item.index)?.takeIf { it.chatId == chatId && it.msgDeleteTime == null }
                 }
+            }
+            } finally {
+                viewModel.setChatVisible(chatId, false)
             }
         }
     }

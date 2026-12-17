@@ -141,7 +141,7 @@ class AccountCacheTest {
         assertEquals("changed", OldChatApi(offline()).dialogs(session).first().title)
     }
 
-    @Test fun historyUsesAfterAndReassemblesOldPagesAfterNewMessages() {
+    @Test fun historyFetchesLatestBeforePageAndReassemblesCachedOldPages() {
         val seed = OldChatApi(cache { _, p, _ ->
             assertEquals("before", p.getString("dir"))
             page("messages", "seq", if (p.has("anchor_seq")) 1..30 else 31..60)
@@ -150,9 +150,9 @@ class AccountCacheTest {
         seed.history(session, 10, 31)
         now += 60000
         val api = OldChatApi(cache { _, p, _ ->
-            assertEquals("after", p.getString("dir"))
-            assertEquals(60L, p.getLong("anchor_seq"))
-            page("messages", "seq", 61..66)
+            assertEquals("before", p.getString("dir"))
+            assertFalse(p.has("anchor_seq"))
+            page("messages", "seq", 37..66)
         })
         assertEquals((66L downTo 37L).toList(), api.history(session, 10).map { it.seq })
         val restored = OldChatApi(offline())

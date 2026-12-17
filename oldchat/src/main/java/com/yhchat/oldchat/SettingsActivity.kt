@@ -30,6 +30,7 @@ import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.components.rememberSharedPreferences
 import com.yhchat.canary.ui.components.rememberStringPreference
 import com.yhchat.oldchat.api.*
+import com.yhchat.canary.messaging.notifications.ChatNotifications
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -45,7 +46,7 @@ private val categories = listOf(
     Section("外观", "主题、动态取色、字体与组件大小", Icons.Default.Palette),
     Section("聊天与交互", "动画、消息长按菜单、左右滑动引用与消息滑动方向", Icons.Default.Forum),
     Section("界面布局", "导航栏、聊天顶栏、输入栏、表情与群成员标识", Icons.Default.Tune),
-    Section("网络与通知", "省流量模式、系统通知权限", Icons.Default.Notifications),
+    Section("网络与通知", "消息通知、后台接收、通知栏回复与省流量模式", Icons.Default.Notifications),
     Section("关于", "应用版本与系统应用信息", Icons.Default.Info)
 )
 
@@ -130,10 +131,12 @@ private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open:
             if (category == "网络与通知") item {
                 SettingsGroup(items = listOf(
                     { Preference("display_settings", "data_saver", Icons.Default.Speed, "省流量模式", "减少会话和联系人列表中的图片加载", false) },
-                    { SettingsItemCell(Icons.Default.Notifications, "通知权限设置", "在系统设置中管理旧聊通知", {
-                        if (Build.VERSION.SDK_INT >= 26) context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) else appInfo(context)
-                    }) }
+                    { Preference(ChatNotifications.PREFERENCES, ChatNotifications.ENABLED, Icons.Default.Notifications,
+                        "消息通知", "新消息显示在通知栏，可直接回复；当前查看、已读和免打扰会话不提醒") },
+                    { Preference(ChatNotifications.PREFERENCES, ChatNotifications.BACKGROUND, Icons.Default.Sync,
+                        "后台接收", "登录后保持消息连接，并显示后台连接通知；关闭可减少后台耗电") },
+                    { NotificationPermissionSetting() },
+                    { BackgroundNotificationInfo() }
                 ))
             }
             if (category == "关于") item {
@@ -146,6 +149,45 @@ private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open:
 
 private fun appInfo(context: Context) = context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
     android.net.Uri.fromParts("package", context.packageName, null)))
+
+@Composable
+private fun NotificationPermissionSetting() {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(android.app.NotificationManager::class.java) }
+    fun allowed() = manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < 33 ||
+        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+    var granted by remember { mutableStateOf(allowed()) }
+    val request = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted = allowed() }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        granted = allowed()
+        onPauseOrDispose { }
+    }
+    SettingsItemCell(Icons.Default.NotificationsActive, "系统通知权限",
+        if (granted) "已允许 · 点按管理消息和后台连接通知渠道" else "未允许 · 消息通知和快捷回复暂不可用", {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                !context.getSharedPreferences(ChatNotifications.PREFERENCES, Context.MODE_PRIVATE).getBoolean("permission_requested", false)) {
+                context.getSharedPreferences(ChatNotifications.PREFERENCES, Context.MODE_PRIVATE).edit()
+                    .putBoolean("permission_requested", true).apply()
+                request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            } else if (Build.VERSION.SDK_INT >= 26) context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) else appInfo(context)
+        })
+}
+
+@Composable
+private fun BackgroundNotificationInfo() {
+    var show by remember { mutableStateOf(false) }
+    val error by rememberStringPreference(ChatNotifications.PREFERENCES, "background_error", "")
+    SettingsItemCell(Icons.Default.Info, "后台接收说明", error.ifBlank { "网络、系统休眠与厂商后台限制可能使消息延迟" }, { show = true })
+    if (show) AlertDialog(onDismissRequest = { show = false }, title = { Text("后台接收与快捷回复") }, text = {
+        Text("后台接收使用常驻连接通知，可能增加耗电。通知栏的“回复”会通过当前登录账号发送消息；Android 12 及以上版本要求先解锁。\n\n" +
+            "本应用没有云推送，断网、系统休眠和厂商省电策略可能中断或延迟接收。系统回收进程后是否恢复连接由 Android 决定。\n\n" +
+            "设备重启、强行停止或在系统任务管理器中停止应用后，请重新打开旧聊。拒绝通知权限不影响聊天和后台服务，但通知栏无法显示消息或快捷回复。")
+    }, confirmButton = { TextButton({ show = false }) { Text("知道了") } })
+}
 
 @Composable
 private fun Preference(file: String, key: String, icon: ImageVector, title: String, subtitle: String,

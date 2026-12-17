@@ -22,6 +22,10 @@ internal fun File.replaceAtomically(write: (File) -> Unit) {
 internal class LocalStore(base: File, val owner: Long) {
     init { require(owner > 0) }
     val root = File(base, "oldchat-v1/$owner")
+    // Transactions contain disk work only, never RPC. Timeline rows and their coverage
+    // watermark must become visible together to readers and socket event writers.
+    private val monitor = Any()
+    fun <T> transaction(block: () -> T): T = synchronized(monitor, block)
     private fun file(key: String): File {
         require(key.matches(Regex("[a-zA-Z0-9._-]+(/[a-zA-Z0-9._-]+)*")) && !key.contains(".."))
         return File(root, "$key.json")

@@ -13,9 +13,12 @@ import javax.inject.Inject
 
 @HiltAndroidApp
 class OldChatApplication : Application() {
+    @Inject lateinit var notificationRuntime: com.yhchat.canary.messaging.notifications.ChatNotificationRuntime
+
     override fun onCreate() {
         super.onCreate()
         com.yhchat.canary.ui.base.SystemBarUtils.installNavigationBarPolicy(this)
+        notificationRuntime.install(this)
     }
 }
 

@@ -18,24 +18,36 @@ class OldChatTransport : Rpc {
     private val client = OkHttpClient.Builder()
         .followRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(35, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
-    private var session: NoiseSession? = null
-    private var nextId = 0L
+    private class Channel {
+        var session: NoiseSession? = null
+        var nextId = 0L
+    }
+    private val foreground = Channel()
+    private val latest = Channel()
+    private val history = Array(2) { Channel() }
 
-    @Synchronized
-    override fun call(method: String, params: JSONObject, token: String?): JSONObject {
-        val id = ++nextId
+    override fun call(method: String, params: JSONObject, token: String?): JSONObject =
+        call(if (method == "messages.getHistory") latest else foreground, method, params, token)
+
+    internal fun history(worker: Int, params: JSONObject, token: String?): JSONObject =
+        call(history[worker], "messages.getHistory", params, token)
+
+    // A channel owns its Noise keys and nonce counter. Keep the complete exchange
+    // serialized within it; different channels never share a NoiseSession.
+    private fun call(channel: Channel, method: String, params: JSONObject, token: String?): JSONObject = synchronized(channel) {
+        val id = ++channel.nextId
         val call = JSONObject().put("id", id).put("m", method).put("p", params)
         val payload = JSONObject().put("token", token).put("calls", JSONArray().put(call)).toString().toByteArray()
         // Retry only an explicitly expired transport session, never an ambiguous send.
         repeat(2) { attempt ->
-            val current = session?.takeIf { it.expiresAt > System.currentTimeMillis() + 5000 }
-                ?: NoiseSession.connect(::post).also { session = it }
+            val current = channel.session?.takeIf { it.expiresAt > System.currentTimeMillis() + 5000 }
+                ?: NoiseSession.connect(::post).also { channel.session = it }
             try {
                 val response = current.open(post(current.seal(payload)))
-                return decodeResult(id, JSONObject(response.decodeToString()))
+                return@synchronized decodeResult(id, JSONObject(response.decodeToString()))
             } catch (error: RpcException) {
                 if (error.code != "SESSION_REQUIRED" || attempt != 0) throw error
-                session = null
+                channel.session = null
             }
         }
         error("unreachable")

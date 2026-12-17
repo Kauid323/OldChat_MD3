@@ -30,6 +30,8 @@ interface ChatProvider {
     fun typingText(chat: String): String?
     /** Account-qualified chat key, or null to clear the foreground chat. */
     fun setActiveChat(chat: String?)
+    /** Clear only this chat; an outgoing screen must not clear a newly resumed screen. */
+    fun clearActiveChat(chat: String) { setActiveChat(null) }
     fun owns(id: String): Boolean
     suspend fun restore()
     suspend fun login(identifier: String, password: String)
@@ -48,6 +50,10 @@ interface ChatProvider {
     /** Current OldChat roles keyed by sender ID: 2 = owner, 1 = admin. */
     suspend fun groupRoles(chat: String): Map<String, Int>
     suspend fun history(chat: String, type: Int, before: String?): List<ChatMessage>
+    /** Fetch one authoritative newest window before starting any historical backfill. */
+    suspend fun refreshHistoryHead(chat: String, type: Int): List<ChatMessage> = history(chat, type, null)
+    /** Bounded, cancellable disk prefetch. Does not move the visible history cursor. */
+    suspend fun warmHistory(chat: String) {}
     suspend fun refreshAttachments(chat: String, type: Int, sequences: List<Long>): List<ChatMessage>
     suspend fun findMessage(chat: String, type: Int, messageId: String): ChatMessage?
     suspend fun send(chat: String, text: String, quote: ChatMessage? = null, mentions: List<String> = emptyList())
