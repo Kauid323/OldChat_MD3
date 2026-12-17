@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -104,6 +105,10 @@ private fun Home(provider: ChatProvider, account: String) {
     var miniApp by remember(account) { mutableStateOf<com.yhchat.oldchat.miniapp.MiniPackage?>(null) }
     val scope = rememberCoroutineScope()
     val panel = remember(account, provider) { AccountPanelState(provider.access(account), scope) }
+    // Keep extraction alive outside the tab Crossfade. Re-entering My Account must start
+    // with its existing palette, not animate from the system fallback a second time.
+    val avatarColors by rememberAvatarCardColors(account, panel.avatarReference, panel.avatar,
+        MaterialTheme.colorScheme.surface.luminance() < 0.5f)
     val directory = remember(account) { DirectoryState() }
     val library = remember(account) { com.yhchat.oldchat.miniapp.LibraryState() }
     val pages = rememberSaveableStateHolder()
@@ -130,7 +135,7 @@ private fun Home(provider: ChatProvider, account: String) {
                     2 -> OldSocialScreen(account, null, null, { id, name, avatar -> open(id, 1, name.orEmpty(), avatar) },
                         profile, { urls, index, close -> ImageViewer(urls, index, close) })
                     3 -> com.yhchat.oldchat.miniapp.MiniAppsScreen(provider, account, library, miniApp, { miniApp = it }) { tab = 0 }
-                    else -> Account(panel, provider, account, profile) { context.startActivity(context.destination<CourtActivity>(account)) }
+                    else -> Account(panel, provider, account, avatarColors, profile) { context.startActivity(context.destination<CourtActivity>(account)) }
                 }
             }
         }
@@ -268,7 +273,8 @@ private fun DirectoryState.Directory(provider: ChatProvider, account: String, co
 }
 
 @Composable
-private fun Account(panel: AccountPanelState, provider: ChatProvider, account: String, profile: (Long) -> Unit, openCourt: () -> Unit) {
+private fun Account(panel: AccountPanelState, provider: ChatProvider, account: String, avatarColors: AvatarCardColors?,
+    profile: (Long) -> Unit, openCourt: () -> Unit) {
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -282,7 +288,7 @@ private fun Account(panel: AccountPanelState, provider: ChatProvider, account: S
                 IconButton(settings) { Icon(Icons.Default.Settings, "设置") }
             }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
-            panel.OldAccountPanel(provider, account, { profile(account.substringAfter(':').toLong()) }) {
+            panel.OldAccountPanel(provider, account, avatarColors, { profile(account.substringAfter(':').toLong()) }) {
                 SettingsGroup(items = listOf(
                     { SettingsItemCell(Icons.Default.Settings, "设置", "外观、聊天与交互、布局和通知", settings) },
                     { SettingsItemCell(Icons.Default.EmojiEmotions, "表情包商店", "逛表情广场、管理我的收藏", {

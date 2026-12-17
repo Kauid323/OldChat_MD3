@@ -4,8 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
@@ -36,14 +40,20 @@ internal data class AvatarCardColors(val container: Color, val onContainer: Colo
  * https://github.com/material-foundation/material-color-utilities/blob/f0268a6396f5e97ddef9def2651ed0dd6fefd57a/typescript/utils/image_utils.ts
  */
 @Composable
-internal fun rememberAvatarCardColors(account: String, avatarUrl: String, dark: Boolean): State<AvatarCardColors?> {
+internal fun rememberAvatarCardColors(account: String, avatarReference: String, avatarUrl: String,
+    dark: Boolean): State<AvatarCardColors?> {
     val context = LocalContext.current
     // Reset across accounts/themes. While a replacement avatar loads, retain this account's
     // previous palette so the card transitions once, directly to the newly computed colors.
     return key(context, account, dark) {
-        produceState<AvatarCardColors?>(initialValue = null, key1 = avatarUrl) {
+        var completedAvatar by remember { mutableStateOf<String?>(null) }
+        produceState<AvatarCardColors?>(initialValue = null, key1 = avatarReference, key2 = avatarUrl) {
+            // Signed download URLs may change while the uploaded avatar remains identical.
+            if (completedAvatar == avatarReference) return@produceState
             // A blank URL is the app's default AccountCircle avatar: keep the system scheme.
-            if (avatarUrl.isBlank()) { value = null; return@produceState }
+            if (avatarReference.isBlank() || avatarUrl.isBlank()) {
+                completedAvatar = null; value = null; return@produceState
+            }
             value = try {
                 withTimeoutOrNull(10_000L) {
                     val image = withContext(Dispatchers.IO) {
@@ -92,6 +102,7 @@ internal fun rememberAvatarCardColors(account: String, avatarUrl: String, dark: 
             } catch (_: Exception) {
                 null
             }
+            completedAvatar = avatarReference.takeIf { value != null }
         }
     }
 }

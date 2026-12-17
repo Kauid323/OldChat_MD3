@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
@@ -35,7 +34,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal class AccountPanelState(val access: OldAccess, private val scope: CoroutineScope) {
-    var avatar by mutableStateOf("")
+    private var avatarSource by mutableStateOf("" to "")
+    val avatarReference get() = avatarSource.first
+    val avatar get() = avatarSource.second
     var data by mutableStateOf(JSONObject())
     var busy by mutableStateOf(false)
     var status by mutableStateOf("")
@@ -51,7 +52,9 @@ internal class AccountPanelState(val access: OldAccess, private val scope: Corou
         }
         data = result
         val ref = result.optJSONObject("user")?.avatarRef().orEmpty().ifBlank { result.avatarRef() }
-        avatar = if (ref.isBlank()) "" else access.run { api, session -> api.avatars(session, listOf(ref))[ref].orEmpty() }
+        val url = if (ref.isBlank()) "" else access.run { api, session -> api.avatars(session, listOf(ref))[ref].orEmpty() }
+        // Publish the stable media identity and its resolved URL together.
+        avatarSource = ref to url
         remaining = result.optInt("scratch_remaining", -1)
         if (remaining < 0) {
             val info = access.call("me.scratch.status")
@@ -100,7 +103,7 @@ internal class AccountPanelState(val access: OldAccess, private val scope: Corou
 
 @Composable
 internal fun AccountPanelState.OldAccountPanel(provider: ChatProvider, account: String,
-    profile: () -> Unit, shortcuts: @Composable () -> Unit) {
+    avatarColors: AvatarCardColors?, profile: () -> Unit, shortcuts: @Composable () -> Unit) {
     var editing by remember { mutableStateOf(false) }
     var uid by remember { mutableStateOf<String?>(null) }
     var titles by remember { mutableStateOf<List<JSONObject>?>(null) }
@@ -123,8 +126,6 @@ internal fun AccountPanelState.OldAccountPanel(provider: ChatProvider, account: 
         if (photo != null) avatarEditor.launch(AvatarEditRequest(account, photo))
     }
     val baseColors = MaterialTheme.colorScheme
-    // Follow the applied theme, including its explicit light/dark override.
-    val avatarColors by rememberAvatarCardColors(account, avatar, baseColors.surface.luminance() < 0.5f)
     // Key by account so a new login never briefly displays another user's palette.
     val animatedColors = key(account) {
         val container by animateColorAsState(avatarColors?.container ?: baseColors.primaryContainer,
