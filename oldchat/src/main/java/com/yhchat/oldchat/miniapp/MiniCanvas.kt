@@ -190,7 +190,7 @@ internal fun MiniNode.Drawing(modifier: Modifier) {
                 lastTick = now
                 // Wait for the worker to finish this frame instead of queuing unbounded draw calls.
                 suspendCancellableCoroutine<Unit> { continuation ->
-                    request("_draw", arrayOf(bounds.width / dpi, bounds.height / dpi, dt)) {
+                    request("_draw", arrayOf<Any?>(bounds.width / dpi, bounds.height / dpi, dt)) {
                         if (continuation.isActive) continuation.resume(Unit)
                     }
                 }
