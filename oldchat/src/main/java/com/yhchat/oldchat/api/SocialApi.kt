@@ -12,10 +12,34 @@ data class SocialProfile(
 
 data class MomentComment(val userId: Long, val name: String, val replyTo: String, val body: String)
 
+data class MomentVideo(
+    val url: String, val thumbnail: String, val durationMs: Long, val width: Int, val height: Int
+)
+
+/** Public moment media uses chat zero, just like the original parseVideoJson. */
+internal fun JSONObject.momentVideo(): MomentVideo? {
+    val video = optJSONObject("video") ?: return null
+    val id = video.optLong("media_id")
+    val thumb = video.optLong("thumb_media_id")
+    val url = video.text("video_url").ifBlank { video.text("media_url") }
+        .ifBlank { if (id > 0) "ocmedia://pub/$id/orig" else "" }
+    if (url.isBlank()) return null
+    return MomentVideo(url, video.text("thumb_url").ifBlank { if (thumb > 0) "ocmedia://pub/$thumb/orig" else "" },
+        video.optLong("duration_ms").coerceIn(0, Int.MAX_VALUE.toLong()),
+        video.optInt("width", video.optInt("w")).takeIf { it in 1..20000 } ?: 0,
+        video.optInt("height", video.optInt("h")).takeIf { it in 1..20000 } ?: 0)
+}
+
+internal fun Moment.resolveMomentMedia(urls: Map<String, String>): Moment = copy(
+    avatar = urls[avatar].orEmpty(), images = images.mapNotNull { urls[it]?.takeIf(String::isNotBlank) },
+    video = video?.let { it.copy(url = urls[it.url].orEmpty(), thumbnail = urls[it.thumbnail].orEmpty()) }
+)
+
 data class Moment(
     val id: Long, val authorId: Long, val name: String, val avatar: String,
     val body: String, val images: List<String>, val timeMs: Long, val visibility: Int,
-    val liked: Boolean, val likes: Int, val commentCount: Int, val comments: List<MomentComment>
+    val liked: Boolean, val likes: Int, val commentCount: Int, val comments: List<MomentComment>,
+    val video: MomentVideo? = null
 )
 
 class SocialApi internal constructor(private val rpc: Rpc) {
@@ -78,11 +102,10 @@ class SocialApi internal constructor(private val rpc: Rpc) {
             Moment(id, uid, author.name().ifBlank { row.text("author_name").ifBlank { uid.toString() } },
                 author.avatarRef(), body, images, if (time in 1..9999999999L) time * 1000 else time,
                 row.optInt("visibility"), row.optBoolean("liked"), row.optInt("like_count"),
-                row.optInt("comment_count", comments.size), comments)
+                row.optInt("comment_count", comments.size), comments, row.momentVideo())
         }.distinctBy { it.id }
-        val urls = session.links.avatars(rpc, session, rows.flatMap { it.images + it.avatar })
-        return rows.map { row -> row.copy(avatar = urls[row.avatar].orEmpty(),
-            images = row.images.mapNotNull { urls[it]?.takeIf(String::isNotBlank) }) }
+        val urls = session.links.avatars(rpc, session, rows.flatMap { it.images + it.avatar + listOfNotNull(it.video?.url, it.video?.thumbnail) })
+        return rows.map { it.resolveMomentMedia(urls) }
     }
 
     internal fun post(session: Session, body: String, images: List<JSONObject>, visibility: Int) {
@@ -103,6 +126,13 @@ class SocialApi internal constructor(private val rpc: Rpc) {
         if (ids.length() > 0) params.put("media_ids", ids)
         if (urls.length() > 0) params.put("media_urls", urls)
         rpc.call("moments.create", params, session.token)
+    }
+
+    internal fun postVideo(session: Session, body: String, video: JSONObject, visibility: Int) {
+        require(visibility in 0..2)
+        require(video.optLong("media_id") > 0) { "视频上传响应无效" }
+        rpc.call("moments.create", JSONObject().put("body", body.trim()).put("visibility", visibility)
+            .put("video", video), session.token)
     }
 
     fun like(session: Session, moment: Moment): Moment {

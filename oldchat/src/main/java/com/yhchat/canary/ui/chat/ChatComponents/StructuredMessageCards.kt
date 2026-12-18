@@ -38,30 +38,30 @@ private fun Context.openCard(action: () -> Unit, onError: (String) -> Unit) {
 internal fun ContactMessageCard(message: ChatMessage, card: ContactCard, onLongClick: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerHigh, contentColor = colors.onSurface,
-        modifier = Modifier.widthIn(min = 208.dp, max = 280.dp).combinedClickable(onLongClick = onLongClick, onClick = {
+    Surface(shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerHigh, contentColor = colors.onSurface,
+        modifier = Modifier.widthIn(min = 184.dp, max = 236.dp).combinedClickable(onLongClick = onLongClick, onClick = {
             context.openCard({
                 val owner = message.owner() ?: error("缺少消息账号信息")
                 context.startActivity(context.destination<ContactCardActivity>(owner).putExtra("card", card.body()))
             }, onError)
         })) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = RoundedCornerShape(18.dp), color = colors.secondaryContainer, modifier = Modifier.size(56.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(14.dp), color = colors.secondaryContainer, modifier = Modifier.size(44.dp)) {
                     val image = card.avatar.remoteImage()
                     Box(contentAlignment = Alignment.Center) {
                         Icon(if (card.isGroup) Icons.Default.Groups else Icons.Default.Person, null, tint = colors.onSecondaryContainer)
                         if (image != null) AsyncImage(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(card.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(card.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(card.description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             HorizontalDivider(color = colors.outlineVariant)
-            Text(card.label, style = MaterialTheme.typography.labelMedium, color = colors.primary)
+            Text(card.label, style = MaterialTheme.typography.labelSmall, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -71,25 +71,25 @@ internal fun ContactMessageCard(message: ChatMessage, card: ContactCard, onLongC
 internal fun RedPacketMessageCard(message: ChatMessage, packet: RedPacketCard, onLongClick: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(24.dp), color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer,
-        modifier = Modifier.widthIn(min = 208.dp, max = 280.dp).combinedClickable(onLongClick = onLongClick, onClick = {
+    Surface(shape = RoundedCornerShape(20.dp), color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer,
+        modifier = Modifier.widthIn(min = 184.dp, max = 236.dp).combinedClickable(onLongClick = onLongClick, onClick = {
             context.openCard({
                 val owner = message.owner() ?: error("缺少消息账号信息")
                 context.startActivity(context.destination<RedPacketActivity>(owner).putExtra("packet_id", packet.packetId))
             }, onError)
         })) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = RoundedCornerShape(16.dp), color = colors.tertiary, contentColor = colors.onTertiary) {
-                    Icon(Icons.Default.CardGiftcard, null, Modifier.padding(12.dp).size(28.dp))
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.tertiary, contentColor = colors.onTertiary) {
+                    Icon(Icons.Default.CardGiftcard, null, Modifier.padding(10.dp).size(22.dp))
                 }
-                Text(packet.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(packet.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             HorizontalDivider(color = colors.onTertiaryContainer.copy(alpha = .15f))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("旧聊红包", style = MaterialTheme.typography.labelMedium)
-                Text("查看详情 ›", style = MaterialTheme.typography.labelMedium)
+                Text("旧聊红包", style = MaterialTheme.typography.labelSmall)
+                Text("查看详情 ›", style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -106,8 +106,8 @@ private fun String.remoteImage(): String? = takeIf {
 internal fun MiniAppMessageCard(message: ChatMessage, app: MiniAppCard, onLongClick: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerHigh, contentColor = colors.onSurface,
-        modifier = Modifier.widthIn(min = 208.dp, max = 280.dp).combinedClickable(onLongClick = onLongClick, onClick = {
+    Surface(shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerHigh, contentColor = colors.onSurface,
+        modifier = Modifier.widthIn(min = 184.dp, max = 236.dp).combinedClickable(onLongClick = onLongClick, onClick = {
             context.openCard({
                 val owner = message.owner() ?: error("缺少消息账号信息")
                 val launch = app.launch(message.chatType ?: 1, message.chatId.orEmpty().substringAfterLast(':'),
@@ -117,27 +117,27 @@ internal fun MiniAppMessageCard(message: ChatMessage, app: MiniAppCard, onLongCl
                     .putExtra("name", app.name).putExtra("launch", launch.toString()))
             }, onError)
         })) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = RoundedCornerShape(12.dp), color = colors.secondaryContainer, modifier = Modifier.size(36.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(10.dp), color = colors.secondaryContainer, modifier = Modifier.size(28.dp)) {
                     val icon = app.icon.remoteImage()
                     if (icon != null) AsyncImage(icon, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    else Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Apps, null, tint = colors.onSecondaryContainer) }
+                    else Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Apps, null, Modifier.size(20.dp), tint = colors.onSecondaryContainer) }
                 }
-                Text(app.name.ifBlank { "小程序" }, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(app.name.ifBlank { "小程序" }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(app.displayTitle, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (app.description.isNotBlank()) Text(app.description, style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(app.displayTitle, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (app.description.isNotBlank()) Text(app.description, style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             app.image.remoteImage()?.let { image ->
-                Surface(shape = RoundedCornerShape(16.dp)) {
-                    AsyncImage(image, "小程序封面", Modifier.fillMaxWidth().height(124.dp), contentScale = ContentScale.Crop)
+                Surface(shape = RoundedCornerShape(12.dp)) {
+                    AsyncImage(image, "小程序封面", Modifier.fillMaxWidth().height(92.dp), contentScale = ContentScale.Crop)
                 }
             }
             HorizontalDivider(color = colors.outlineVariant)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("小程序", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                Text("打开 ›", style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                Text("小程序", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Text("打开 ›", style = MaterialTheme.typography.labelSmall, color = colors.primary)
             }
         }
     }

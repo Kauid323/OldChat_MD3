@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yhchat.oldchat.api.Moment
+import com.yhchat.canary.ui.chat.ChatComponents.VideoMessageView
 import java.text.DateFormat
 import java.util.Date
 
@@ -58,6 +59,7 @@ internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long
     val time = remember(post.timeMs) {
         if (post.timeMs <= 0) "" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(post.timeMs))
     }
+    var playbackError by remember(post.id) { mutableStateOf<String?>(null) }
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.fillMaxWidth().animateContentSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -84,6 +86,16 @@ internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long
                     }
                     if (post.images.size > 2) repeat(3 - images.size) { Spacer(Modifier.weight(1f)) }
                 }
+            }
+            post.video?.let { video ->
+                if (video.url.isNotBlank()) VideoMessageView(video.url, video.durationMs,
+                    MaterialTheme.colorScheme.onSurface, onLongClick = { }, onError = { playbackError = it },
+                    thumb = video.thumbnail.takeIf(String::isNotBlank), width = video.width.toLong(), height = video.height.toLong())
+                else Text("视频暂不可用，请刷新后重试", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            playbackError?.let { message ->
+                Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = onLike, enabled = !busy,

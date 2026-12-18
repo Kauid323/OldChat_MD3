@@ -21,6 +21,7 @@ import com.yhchat.oldchat.RpcException
 import com.yhchat.oldchat.api.Friend
 import com.yhchat.oldchat.api.OldChatApi
 import com.yhchat.oldchat.api.requireMediaId
+import com.yhchat.oldchat.api.uploadMedia
 import com.yhchat.oldchat.api.Session
 import com.yhchat.oldchat.api.Quote
 import com.yhchat.oldchat.api.Message
@@ -602,6 +603,38 @@ internal class OldChatProvider(
 
     override suspend fun post(user: String, body: String, photos: List<Uri>, visibility: Int) =
         withPhotos(user, photos, false, moment = true) { account, results -> account.api.social.post(account, body, results, visibility) }
+
+    override suspend fun postVideo(user: String, body: String, video: Uri, visibility: Int, progress: (Float) -> Unit) {
+        require(visibility in 0..2)
+        val job = currentCoroutineContext()
+        request(user) { account ->
+            fun checkActive() {
+                job.ensureActive()
+                check(session === account) { "旧聊账号已切换" }
+            }
+            withUploadFile(context, video, AttachmentKind.VIDEO, ::checkActive, maxBytes = 25L * 1024 * 1024) { file, media ->
+                require(media.width > 0 && media.height > 0) { "请选择可读取的视频文件" }
+                withMomentVideoThumbnail(file) { cover, coverMedia ->
+                    checkActive()
+                    val thumbnailId = if (cover != null && coverMedia != null) {
+                        account.api.uploadPhoto(account, cover, coverMedia, ::checkActive).requireMediaId()
+                    } else 0L
+                    checkActive()
+                    val result = account.api.rpc.uploadMedia(account, file, media) { value ->
+                        checkActive(); progress(.08f + .87f * value)
+                    }
+                    val id = result.requireMediaId()
+                    checkActive()
+                    val payload = org.json.JSONObject().put("media_id", id).put("duration_ms", media.durationMs)
+                        .put("width", media.width).put("height", media.height).put("size", file.length())
+                    if (thumbnailId > 0) payload.put("thumb_media_id", thumbnailId)
+                    progress(.98f)
+                    account.api.social.postVideo(account, body, payload, visibility)
+                    progress(1f)
+                }
+            }
+        }
+    }
 
     override suspend fun like(user: String, moment: Moment) = request(user) { it.api.social.like(it, moment) }
     override suspend fun comment(user: String, id: Long, body: String, replyTo: Long?) =

@@ -86,13 +86,15 @@ internal suspend fun OldAccess.notificationMoment(id: Long): Moment = run { api,
     val images = if (photos != null && photos.length() > 0) List(photos.length()) { photos.optString(it) }
         else if (mediaIds != null) List(mediaIds.length()) { "ocmedia://pub/${mediaIds.optLong(it)}/orig" }
         else emptyList()
-    val urls = api.avatars(session, images + author.avatarRef())
+    val video = row.momentVideo()
+    val urls = api.avatars(session, images + author.avatarRef() + listOfNotNull(video?.url, video?.thumbnail))
     val time = row.optLong("created_at")
     Moment(id, author.optLong("user_id", row.optLong("user_id")), author.name().ifBlank { "用户" },
-        urls[author.avatarRef()].orEmpty(), row.text("body").ifBlank {
+        author.avatarRef(), row.text("body").ifBlank {
             when { row.has("video") -> "[视频]"; row.has("miniapp") -> "[小程序]"; else -> "" }
-        }, images.mapNotNull { urls[it]?.takeIf(String::isNotBlank) }, if (time in 1..9999999999L) time * 1000 else time,
-        row.optInt("visibility"), row.optBoolean("liked"), row.optInt("like_count"), row.optInt("comment_count", comments.size), comments)
+        }, images, if (time in 1..9999999999L) time * 1000 else time,
+        row.optInt("visibility"), row.optBoolean("liked"), row.optInt("like_count"), row.optInt("comment_count", comments.size), comments, video)
+        .resolveMomentMedia(urls)
 }
 
 internal suspend fun OldAccess.findFriendUser(query: String): Long = run { api, session ->

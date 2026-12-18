@@ -49,6 +49,7 @@ internal fun prepareMomentPhoto(file: File, image: Upload): Upload {
 /** Snapshot picker content once, so the bytes hashed and uploaded are identical even for cloud documents. */
 internal fun withUploadFile(
     context: Context, uri: Uri, kind: AttachmentKind, checkActive: () -> Unit,
+    maxBytes: Long = Long.MAX_VALUE,
     send: (File, Upload) -> Unit
 ) {
     val resolver = context.contentResolver
@@ -80,16 +81,20 @@ internal fun withUploadFile(
             source.use { input ->
                 file.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
+                    var copied = 0L
                     while (true) {
                         checkActive()
                         val count = input.read(buffer)
                         if (count < 0) break
+                        require(copied <= maxBytes - count) { "附件超过大小限制（视频最多 25 MB）" }
                         output.write(buffer, 0, count)
+                        copied += count
                     }
                 }
             }
         }
         checkActive()
+        require(file.length() in 1..maxBytes) { "附件为空或超过大小限制" }
         val upload = Upload(media, name, mime)
         val info = when (kind) {
             AttachmentKind.FILE -> upload
@@ -105,9 +110,13 @@ internal fun withUploadFile(
                     reader.setDataSource(file.path)
                     val duration = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                     check(duration > 0) { "无法读取媒体时长，请改用文件发送" }
+                    val width = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    val height = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    val rotation = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                    val rotated = kind == AttachmentKind.VIDEO && (rotation % 180 != 0)
                     upload.copy(durationMs = duration,
-                        width = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0,
-                        height = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0)
+                        width = if (rotated) height else width, height = if (rotated) width else height,
+                        mime = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)?.takeIf { it.isNotBlank() } ?: mime)
                 } finally {
                     reader.release()
                 }
@@ -118,5 +127,41 @@ internal fun withUploadFile(
         // Picker originals always stay behind their content URI. The only other input
         // is the app's own validated voice_<timestamp>.m4a recording above.
         file.delete()
+    }
+}
+
+/** A small local JPEG cover; the picker original is never changed. */
+internal fun withMomentVideoThumbnail(source: File, send: (File?, Upload?) -> Unit) {
+    val target = File.createTempFile("moment-cover-", ".jpg", source.parentFile)
+    val reader = MediaMetadataRetriever()
+    var frame: android.graphics.Bitmap? = null
+    try {
+        val cover = try {
+            frame = try {
+                reader.setDataSource(source.path)
+                if (android.os.Build.VERSION.SDK_INT >= 27) {
+                    val width = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 640
+                    val height = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 360
+                    val scale = minOf(1.0, 640.0 / maxOf(width, height).coerceAtLeast(1))
+                    reader.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        (width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))
+                } else reader.frameAtTime
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+            val preview = frame
+            if (preview == null) null
+            else {
+                val scale = minOf(1.0, 640.0 / maxOf(preview.width, preview.height))
+                val small = android.graphics.Bitmap.createScaledBitmap(preview,
+                    (preview.width * scale).toInt().coerceAtLeast(1), (preview.height * scale).toInt().coerceAtLeast(1), true)
+                try {
+                    target.outputStream().use { check(small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, it)) { "视频封面生成失败" } }
+                    Upload(MediaKind.IMAGE, "moment-cover.jpg", "image/jpeg", small.width, small.height)
+                } finally { if (small !== preview) small.recycle() }
+            }
+        } finally { frame?.recycle(); runCatching { reader.release() } }
+        send(if (cover == null) null else target, cover)
+    } finally {
+        target.delete()
     }
 }

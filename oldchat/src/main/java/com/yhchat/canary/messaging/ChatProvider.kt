@@ -47,6 +47,7 @@ interface ChatProvider {
     suspend fun editProfile(user: String, name: String?, bio: String?, avatar: Uri?)
     suspend fun moments(user: String, target: Long?, before: Long?, friendsOnly: Boolean): List<Moment>
     suspend fun post(user: String, body: String, photos: List<Uri>, visibility: Int)
+    suspend fun postVideo(user: String, body: String, video: Uri, visibility: Int, progress: (Float) -> Unit)
     suspend fun like(user: String, moment: Moment): Moment
     suspend fun comment(user: String, id: Long, body: String, replyTo: Long?)
     suspend fun removeMoment(user: String, moment: Moment)

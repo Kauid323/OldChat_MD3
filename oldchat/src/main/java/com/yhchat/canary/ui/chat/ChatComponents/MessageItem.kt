@@ -534,7 +534,10 @@ fun MessageItem(
                             content = message.content,
                             contentType = message.contentType,
                             isMyMessage = isMyMessage,
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(
+                                if (message.content.redPacket != null || message.content.miniApp != null ||
+                                    message.content.contactCard != null) 4.dp else 12.dp
+                            ),
                             onImageClick = { imageUrl -> onImageClick(imageUrl) },
                             onLongClick = openMessageActions,
                             onQuoteMessageClick = onQuoteMessageClick,
