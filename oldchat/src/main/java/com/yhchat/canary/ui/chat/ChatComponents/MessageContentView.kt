@@ -46,10 +46,22 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.MessageContent
+import com.yhchat.canary.ui.chat.buildStableMessageIdentity
 import com.yhchat.canary.ui.chat.chatBubbleContentColor
 import com.yhchat.canary.ui.chat.chatBubbleLinkColor
+import com.yhchat.canary.ui.chat.media.VoiceTrack
 import com.yhchat.canary.ui.components.MessageSelectionContainer
 import com.yhchat.oldchat.home.ImageUtils
+
+// A refreshed signed URL must still control the same message in the playback queue.
+internal fun ChatMessage.voiceTrack(audioUrl: String, durationSeconds: Long) = VoiceTrack(
+    chatId = chatId.orEmpty(),
+    messageId = msgId.ifBlank { buildStableMessageIdentity(this) },
+    url = audioUrl,
+    title = sender.name.trim().take(64).let { if (it.isEmpty()) "语音消息" else "${it}的语音" },
+    durationMs = durationSeconds.coerceIn(0L, Long.MAX_VALUE / 1000L) * 1000L,
+    chatType = chatType ?: 1
+)
 
 /** OldChat supplies resolved attachment URLs separately from the message body. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -118,7 +130,7 @@ fun MessageContentView(
                 content.videoUrl, content.audioTime ?: 0L, textColor, onLongClick, onError, content.videoThumb, content.width, content.height
             )
             contentType == 11 && !content.audioUrl.isNullOrBlank() -> AudioMessageView(
-                content.audioUrl, content.audioTime ?: 0L, textColor, onLongClick, onError
+                message.voiceTrack(content.audioUrl, content.audioTime ?: 0L), textColor, onLongClick, onError
             )
             else -> {
                 val context = LocalContext.current

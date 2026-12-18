@@ -29,6 +29,7 @@ import javax.inject.Singleton
 class ChatNotifications @Inject constructor(@ApplicationContext private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val prefs = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    @Volatile internal var appVisible = false
     private var owner: String? = null
     private var activeChat: String? = null
     private val conversations = linkedMapOf<String, Snapshot>()
@@ -136,16 +137,22 @@ class ChatNotifications @Inject constructor(@ApplicationContext private val cont
         }
     }
 
+    // This is a notification watermark only. It never marks a conversation as read.
+    private fun advanceWatermark(chat: String, sequence: Long): Boolean {
+        val key = "seen/$chat"
+        if (sequence <= prefs.getLong(key, 0)) return false
+        prefs.edit().putLong(key, sequence).commit()
+        return true
+    }
+
     /** Called on provider IO only, after AccountCache committed the actual inbound message. */
     @Synchronized
     fun received(account: String, selfUserId: Long, chatId: Long, message: Message, dialog: Dialog?, alreadyRead: Boolean = false) {
         if (owner != account || chatId <= 0 || message.seq <= 0 || message.senderId <= 0 || dialog == null) return
         val chat = "$account:$chatId"
-        val watermarkKey = "seen/$chat"
-        if (message.seq <= prefs.getLong(watermarkKey, 0)) return
         // Persist even suppressed events so reconnecting/unmuting never replays an old alert.
-        prefs.edit().putLong(watermarkKey, message.seq).commit()
-        if (message.senderId == selfUserId || message.deleted || alreadyRead || dialog.muted ||
+        if (!advanceWatermark(chat, message.seq)) return
+        if (appVisible || message.senderId == selfUserId || message.deleted || alreadyRead || dialog.muted ||
             activeChat == chat || !prefs.getBoolean(ENABLED, true) || !canNotify()) return
         val target = Target(account, chat, dialog.title.ifBlank { chatId.toString() }.take(200),
             if (dialog.group) 2 else 1, dialog.avatar.takeIf(String::isNotBlank)?.take(2048), message.seq)
@@ -163,19 +170,26 @@ class ChatNotifications @Inject constructor(@ApplicationContext private val cont
     @Synchronized
     internal fun receivedFrame(account: String, selfUserId: Long, frame: JSONObject, store: LocalStore) {
         if (owner != account || store.owner != selfUserId) return
+        val visibleAtReceipt = appVisible
         val dialogs = store.read("dialogs")?.rows("dialogs").orEmpty().associateBy { it.optLong("chat_id") }
         fun incoming(chatId: Long, data: JSONObject) {
             if (chatId <= 0) return
             val item = data.optJSONObject("message") ?: data.takeIf { it.optLong("seq") > 0 } ?: return
             if (item.optLong("chat_id", chatId) != chatId) return
             val row = dialogs[chatId]
+            val silent = visibleAtReceipt || appVisible
+            if (silent) {
+                if (item.optLong("sender_id") > 0) advanceWatermark("$account:$chatId", item.optLong("seq"))
+                // Unknown chats still need the provider's pending-dialog refresh. Their
+                // saved watermark suppresses the alert even if it finishes in background.
+                if (row != null) return
+            }
             if (row == null) {
                 val seq = item.optLong("seq")
                 if (seq <= 0 || item.optLong("sender_id") == selfUserId || item.optBoolean("deleted")) return
                 if (activeChat == "$account:$chatId" || !prefs.getBoolean(ENABLED, true) ||
                     seq <= (store.read("read/$chatId")?.optLong("seq") ?: 0)) {
-                    val key = "seen/$account:$chatId"
-                    if (seq > prefs.getLong(key, 0)) prefs.edit().putLong(key, seq).commit()
+                    if (!silent) advanceWatermark("$account:$chatId", seq)
                     return
                 }
                 val message = JSONObject()
@@ -339,6 +353,9 @@ class ChatNotifications @Inject constructor(@ApplicationContext private val cont
             if (Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true)
             builder.addAction(action.build())
         }
+        // The UI may have opened while the notification was being built. Explicit
+        // quick-reply and mark-read results still update their existing notifications.
+        if (status == null && appVisible) return
         try { manager.notify(tag(target.chat), MESSAGE_ID, builder.build()) } catch (_: SecurityException) { }
     }
 

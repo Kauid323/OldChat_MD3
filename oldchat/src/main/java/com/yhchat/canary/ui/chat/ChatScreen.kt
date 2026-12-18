@@ -312,6 +312,7 @@ fun ChatScreen(
     }
 
     var inputText by rememberSaveable(chatId) { mutableStateOf("") }
+    var inputFocused by remember(chatId) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val latestRows by androidx.compose.runtime.rememberUpdatedState(reversedMessages)
     var lastAutoAppendWindowKey by remember(chatId, chatType) { mutableStateOf<String?>(null) }
@@ -374,7 +375,10 @@ fun ChatScreen(
                 var lastPulse = 0L
                 while (true) {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (inputText.isNotBlank() && lastLocalEdit > 0L && now - lastLocalEdit < 5000L && now - lastPulse >= 4000L) {
+                    val recentlyActive = lastLocalEdit > 0L && now - lastLocalEdit < 5000L
+                    // Focusing the composer or editing its text both start a short typing window.
+                    if (recentlyActive && (inputFocused || inputText.isNotBlank()) &&
+                        now - lastPulse >= 4000L) {
                         lastPulse = now
                         viewModel.sendTyping(chatId)
                     }
@@ -1120,6 +1124,10 @@ fun ChatScreen(
                 innerBlurModifier = inputInnerBlurModifier,
                 text = inputText,
                 onTextChange = { inputText = it; lastLocalEdit = android.os.SystemClock.elapsedRealtime() },
+                onInputFocusChanged = { focused ->
+                    inputFocused = focused
+                    if (focused) lastLocalEdit = android.os.SystemClock.elapsedRealtime()
+                },
                 onSendMessage = {
                     if (inputText.isNotEmpty() || isSendTextAllowEmptySetting) {
                         val messageText = inputText
@@ -1256,6 +1264,7 @@ fun ChatScreen(
                 }
                 }
             }
+            MiniAudioPlayerBar(owner = userId)
         // 错误信息
         uiState.error?.let { error ->
             Card(

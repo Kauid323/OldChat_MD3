@@ -205,6 +205,7 @@ private fun AccountActivity.Browse(owner: String, kind: Catalog) {
 private fun Results(access: OldAccess, kind: Catalog, tab: Int, query: String, exclude: List<Long>, force: Boolean,
     favorites: List<Entry>?, onSeen: (List<Long>) -> Unit, tile: @Composable (Entry) -> Unit) {
     val scope = rememberCoroutineScope()
+    val gridState = rememberLazyGridState()
     var entries by remember { mutableStateOf(emptyList<Entry>()) }
     var loading by remember { mutableStateOf(favorites == null) }
     var error by remember { mutableStateOf("") }
@@ -216,6 +217,12 @@ private fun Results(access: OldAccess, kind: Catalog, tab: Int, query: String, e
         val args = kind.request(query, tab, start, exclude)
         fun applyPage(page: Batch) {
             val previous = if (start == 0) emptyList() else entries
+            // A fresh first page may reorder the cached rows. Keep the top only if the
+            // user is still there, without interrupting a drag or a page append.
+            if (start == 0 && entries.isNotEmpty() && entries.first().id != page.entries.firstOrNull()?.id &&
+                !gridState.isScrollInProgress && !gridState.canScrollBackward) {
+                gridState.requestScrollToItem(0)
+            }
             entries = (previous + page.entries).distinctBy { it.id }
             offset = page.next
             more = page.more && entries.size > previous.size
@@ -231,10 +238,12 @@ private fun Results(access: OldAccess, kind: Catalog, tab: Int, query: String, e
     LaunchedEffect(Unit) { if (favorites == null) load(0, force) }
     val shown = favorites?.filter { it.name.contains(query, true) } ?: entries
     LazyVerticalGrid(if (kind == Catalog.Emoji) GridCells.Adaptive(96.dp) else GridCells.Fixed(1),
-        Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 10.dp, 16.dp, 24.dp),
+        Modifier.fillMaxSize(), state = gridState, contentPadding = PaddingValues(16.dp, 10.dp, 16.dp, 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(shown, key = { "row-${it.id}" }) { tile(it) }
-        item("footer", span = { GridItemSpan(maxLineSpan) }) {
+        // Use a positional key: the initial loading cell must not follow the footer
+        // to the bottom when results are inserted before it.
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 when {
                     loading -> LoadingIndicator()

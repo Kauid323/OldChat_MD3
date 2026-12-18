@@ -114,7 +114,8 @@ fun ChatInputBar(
     basicActionsOnly: Boolean = false,
     onVoiceAttachment: ((android.net.Uri) -> Unit)? = null,
     onRedPacketClick: (() -> Unit)? = null,
-    onContactCardClick: (() -> Unit)? = null
+    onContactCardClick: (() -> Unit)? = null,
+    onInputFocusChanged: (Boolean) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -136,6 +137,16 @@ fun ChatInputBar(
     val isSendTextAllowEmptySetting by rememberBooleanPreference("send_text_settings", "send_text_allow_empty", false)
 
     var isVoiceMode by remember { mutableStateOf(false) }
+
+    // Track both the composer and the expanded editor so typing pulses are sent
+    // while either input owns focus, and stop them when the text field disappears.
+    var mainInputFocused by remember(chatId) { mutableStateOf(false) }
+    var sheetInputFocused by remember(chatId) { mutableStateOf(false) }
+    val inputFocused = (mainInputFocused || (showExpandedEditor && sheetInputFocused)) && !isVoiceMode
+    val latestInputFocusCallback by rememberUpdatedState(onInputFocusChanged)
+    LaunchedEffect(inputFocused) { latestInputFocusCallback(inputFocused) }
+    LaunchedEffect(showExpandedEditor) { if (!showExpandedEditor) sheetInputFocused = false }
+    LaunchedEffect(isVoiceMode) { if (isVoiceMode) mainInputFocused = false }
 
     // 引用或 @ 时先退出语音模式，等 BasicTextField 挂载后再请求焦点。
     LaunchedEffect(shouldShowKeyboard, isVoiceMode) {
@@ -437,7 +448,8 @@ fun ChatInputBar(
                                     } else {
                                         modifier
                                     }
-                                },
+                                }
+                                .onFocusChanged { mainInputFocused = it.isFocused },
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
@@ -571,12 +583,13 @@ fun ChatInputBar(
                 ExpandedInputEditorSheet(
                     text = expandedEditorText,
                     placeholder = placeholder,
-                    onTextChange = { expandedEditorText = it },
-                    onDismiss = {
-                        onTextChange(expandedEditorText)
-                        onDraftChange?.invoke(expandedEditorText)
-                        showExpandedEditor = false
-                    }
+                    onTextChange = {
+                        expandedEditorText = it
+                        onTextChange(it)
+                        onDraftChange?.invoke(it)
+                    },
+                    onDismiss = { showExpandedEditor = false },
+                    onFocusChanged = { sheetInputFocused = it }
                 )
             }
         }  // 关闭主输入栏容器Column
@@ -675,7 +688,8 @@ private fun ExpandedInputEditorSheet(
     text: String,
     placeholder: String,
     onTextChange: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit = {}
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -711,7 +725,8 @@ private fun ExpandedInputEditorSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(top = 12.dp),
+                            .padding(top = 12.dp)
+                            .onFocusChanged { onFocusChanged(it.isFocused) },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurface
                         ),

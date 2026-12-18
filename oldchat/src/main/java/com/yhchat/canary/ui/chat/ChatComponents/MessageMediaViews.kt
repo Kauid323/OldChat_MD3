@@ -1,15 +1,12 @@
 package com.yhchat.canary.ui.chat.ChatComponents
 
 import android.content.ActivityNotFoundException
-import android.net.Uri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,24 +41,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yhchat.canary.ui.chat.media.AttachmentDownload
 import com.yhchat.canary.ui.chat.media.DownloadState
 import com.yhchat.canary.ui.chat.media.VoicePlayback
+import com.yhchat.canary.ui.chat.media.VoiceTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.yhchat.oldchat.cache.MediaCache
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 
 fun formatFileSize(bytes: Long): String = when {
     bytes < 1024 -> "${bytes}B"
@@ -72,6 +66,9 @@ fun formatFileSize(bytes: Long): String = when {
 
 fun formatAudioDuration(seconds: Long): String =
     "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+
+internal fun voiceDurationLabel(ms: Long): String =
+    if (ms > 0L) formatAudioDuration((ms - 1L) / 1000L + 1L) else "--:--"
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -189,34 +186,51 @@ internal fun FileMessageView(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AudioMessageView(
-    audioUrl: String, duration: Long, textColor: Color, onLongClick: () -> Unit,
+    track: VoiceTrack, textColor: Color, onLongClick: () -> Unit,
     onError: (String) -> Unit, modifier: Modifier = Modifier
 ) {
-    val playback = remember(audioUrl) { VoicePlayback() }
-    LifecycleStartEffect(playback) { onStopOrDispose { playback.release() } }
-    val playing = playback.state == VoicePlayback.State.Playing
+    val app = LocalContext.current.applicationContext
+    val playback by VoicePlayback.status.collectAsStateWithLifecycle()
+    val current = playback.current?.takeIf { it.key == track.key }
+    val state = if (current != null) playback.state else VoicePlayback.State.Idle
+    val playing = state == VoicePlayback.State.Playing
+    val duration = current?.durationMs?.takeIf { it > 0 } ?: track.durationMs
     val shape = RoundedCornerShape(20.dp)
     Surface(
         modifier = modifier.clip(shape).combinedClickable(
-            onClick = { playback.toggle(audioUrl, onError) }, onLongClick = onLongClick
+            onClick = { VoicePlayback.toggle(app, track, onError) }, onLongClick = onLongClick
         ),
         shape = shape, color = textColor.copy(alpha = 0.1f)
     ) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (playback.state == VoicePlayback.State.Loading) {
+            if (state == VoicePlayback.State.Loading) {
                 CircularProgressIndicator(Modifier.size(24.dp), color = textColor, strokeWidth = 2.dp)
             } else {
                 Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                     if (playing) "暂停语音" else "播放语音", Modifier.size(24.dp), tint = textColor)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                repeat(5) { index ->
-                    Box(Modifier.width(3.dp).height(if (playing) (8 + index * 2).dp else 6.dp)
-                        .background(textColor.copy(alpha = 0.6f), RoundedCornerShape(1.dp)))
-                }
-            }
-            Text(formatAudioDuration(duration), color = textColor, style = MaterialTheme.typography.bodySmall)
+            VoiceWaveform(current != null, duration, textColor)
+            Text(voiceDurationLabel(duration), color = textColor,
+                maxLines = 1, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun VoiceWaveform(active: Boolean, durationMs: Long, color: Color) {
+    // Read the clock only in the current bubble's draw pass. Scrolling this composable
+    // out of view stops observation without releasing the service-owned player.
+    val position = if (active) VoicePlayback.positionMs.collectAsStateWithLifecycle() else null
+    val heights = remember { floatArrayOf(.3f, .6f, .45f, .85f, .5f, .75f, .36f, .65f, .3f) }
+    Canvas(Modifier.width(44.dp).height(20.dp)) {
+        val progress = (position?.value ?: 0L).toFloat() / durationMs.coerceAtLeast(1L)
+        val step = size.width / heights.size
+        heights.forEachIndexed { index, amplitude ->
+            val x = step * (index + .5f)
+            val half = size.height * amplitude / 2
+            drawLine(if (x <= size.width * progress) color else color.copy(alpha = if (active) .3f else .6f),
+                Offset(x, center.y - half), Offset(x, center.y + half), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
         }
     }
 }

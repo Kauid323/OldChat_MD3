@@ -37,6 +37,8 @@ class ChatNotificationRuntime @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var resumed = WeakReference<Activity>(null)
     private val resumedActivities = Collections.newSetFromMap(IdentityHashMap<Activity, Boolean>())
+    // A visible page can be paused while another activity is opening or in split screen.
+    private val startedActivities = Collections.newSetFromMap(IdentityHashMap<Activity, Boolean>())
     private val foreground = MutableStateFlow(false)
     private var installed = false
 
@@ -99,14 +101,29 @@ class ChatNotificationRuntime @Inject constructor(
     }
 
     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
-    override fun onActivityStarted(activity: Activity) = Unit
-    override fun onActivityStopped(activity: Activity) = Unit
+    override fun onActivityStarted(activity: Activity) {
+        startedActivities.add(activity)
+        notifications.appVisible = true
+    }
+
+    private fun removeVisibleActivity(activity: Activity) {
+        // Always remove old instances, including configuration changes. Keeping a
+        // stopped rotating activity would leave appVisible stuck true after backgrounding.
+        if (startedActivities.remove(activity)) {
+            notifications.appVisible = startedActivities.isNotEmpty()
+        }
+    }
+
+    override fun onActivityStopped(activity: Activity) = removeVisibleActivity(activity)
     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
     override fun onActivityDestroyed(activity: Activity) {
+        removeVisibleActivity(activity)
         resumedActivities.remove(activity)
         foreground.value = resumedActivities.isNotEmpty()
         if (resumed.get() === activity) resumed = WeakReference(resumedActivities.firstOrNull())
     }
 
-    companion object { private const val PERMISSION_REQUEST = 0x4f43 }
+    companion object {
+        private const val PERMISSION_REQUEST = 0x4f43
+    }
 }
