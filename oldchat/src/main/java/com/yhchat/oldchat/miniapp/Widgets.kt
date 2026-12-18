@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -559,6 +560,7 @@ private fun MiniNode.Choice(modifier: Modifier) {
         if (kind == "select" && props["text"] != selectedText) props["text"] = selectedText
     }
     fun choose(index: Int) {
+        if (!active || index !in items.indices) return
         val number = index + 1
         change("selected", number)
         if (kind == "select") {
@@ -569,34 +571,70 @@ private fun MiniNode.Choice(modifier: Modifier) {
     }
     when (kind) {
         "tabs" -> TabPages(modifier, items, false)
+        "segmented" -> ConnectedChoices(modifier, items, selected - 1, ::choose)
         "select" -> {
             var open by remember { mutableStateOf(false) }
             Box(modifier) {
-                OutlinedButton(onClick = { open = true }, enabled = active) {
-                    Text(items.getOrNull(selected - 1)?.caption() ?: str("hint", "请选择"))
+                OutlinedButton(onClick = { open = true }, enabled = active && items.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(items.getOrNull(selected - 1)?.caption() ?: str("hint", "请选择"),
+                        Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Start,
+                        color = palette(props["color"] ?: props["text_color"], LocalContentColor.current))
                     Icon(Icons.Default.ArrowDropDown, null)
                 }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    items.forEachIndexed { i, item -> DropdownMenuItem(text = { Text(item.caption()) }, onClick = { open = false; choose(i) }) }
+                DropdownMenu(expanded = open && active, onDismissRequest = { open = false }) {
+                    items.forEachIndexed { i, item -> DropdownMenuItem(text = { Text(item.caption()) },
+                        enabled = active, onClick = { open = false; choose(i) }) }
                 }
             }
         }
         else -> {
-            val options: @Composable () -> Unit = {
+            val options: @Composable RowScope.() -> Unit = {
                 items.forEachIndexed { i, item ->
                     val picked = selected == i + 1
-                    if (kind == "radio") {
-                        Row(Modifier.clickable(enabled = active, role = Role.RadioButton) { choose(i) }.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = picked, onClick = null, enabled = active)
-                            Text(item.caption(), Modifier.padding(start = 6.dp))
-                        }
-                    } else FilterChip(selected = picked, onClick = { choose(i) }, label = { Text(item.caption()) }, enabled = active)
+                    Row(Modifier.weight(1f).clickable(enabled = active, role = Role.RadioButton) { choose(i) }.padding(8.dp),
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = picked, onClick = null, enabled = active)
+                        Text(item.caption(), Modifier.padding(start = 6.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-            if (kind == "segmented" || flag("horizontal")) {
-                Row(modifier.viewport(true).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { options() }
-            } else Column(modifier) { options() }
+            if (flag("horizontal")) {
+                BoxWithConstraints(modifier.viewport(true)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).width(maxOf(maxWidth, (items.size * 120).dp))
+                        .selectableGroup(), content = options)
+                }
+            } else Column(modifier.selectableGroup()) {
+                items.forEachIndexed { i, item ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled = active, role = Role.RadioButton) { choose(i) }.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = selected == i + 1, onClick = null, enabled = active)
+                        Text(item.caption(), Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Tabs and segmented choices share the original equal-width, connected header. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MiniNode.ConnectedChoices(modifier: Modifier, items: List<*>, selected: Int, choose: (Int) -> Unit) {
+    if (items.isEmpty()) return
+    BoxWithConstraints(modifier.viewport(true)) {
+        // Keep short groups symmetric; scroll the whole connected strip on narrow screens.
+        val stripWidth = maxOf(maxWidth, (items.size * 80).dp)
+        SingleChoiceSegmentedButtonRow(Modifier.horizontalScroll(rememberScrollState()).width(stripWidth)) {
+            items.forEachIndexed { i, item ->
+                SegmentedButton(selected = selected == i, onClick = { choose(i) },
+                    shape = SegmentedButtonDefaults.itemShape(i, items.size), enabled = active,
+                    modifier = Modifier.weight(1f), icon = { }) {
+                    Text(item.caption(), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                        color = palette(props["color"] ?: props["text_color"], LocalContentColor.current))
+                }
+            }
         }
     }
 }
@@ -624,15 +662,12 @@ private fun MiniNode.TabPages(modifier: Modifier, items: List<*>, page: Boolean)
     if (items.isEmpty()) return
     val index = (num("selected", 1f).toInt() - 1).coerceIn(items.indices)
     fun select(i: Int) {
+        if (!active || i !in items.indices) return
         change("selected", i + 1)
         if (page) event("on_tab", i + 1, i == index) else if (index != i) event("on_change", i + 1)
     }
     Column(modifier) {
-        if (!page) PrimaryScrollableTabRow(selectedTabIndex = index, edgePadding = 8.dp) {
-            items.forEachIndexed { i, item ->
-                Tab(selected = i == index, enabled = active, onClick = { select(i) }, text = { Text(item.caption(), maxLines = 1) })
-            }
-        }
+        if (!page) ConnectedChoices(Modifier.fillMaxWidth().padding(bottom = 8.dp), items, index, ::select)
         val view = (items[index] as? Map<*, *>)?.get("view") as? MiniNode ?: items[index] as? MiniNode ?: children.getOrNull(index)
         MiniTransition(view, index, Modifier.fillMaxWidth().weight(1f), flag("animate", true))
         if (page) {

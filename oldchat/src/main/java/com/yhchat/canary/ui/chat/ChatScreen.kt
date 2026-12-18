@@ -1096,7 +1096,13 @@ fun ChatScreen(
                 }
             }
 
-            com.yhchat.canary.ui.components.TypingIndicator(typingByChat[chatId].orEmpty())
+            key(chatId) {
+                com.yhchat.canary.ui.components.TypingIndicator(typingByChat[chatId].orEmpty(), onUserClick = { user ->
+                    if (user.userId.removePrefix("oldchat:").toLongOrNull()?.let { it > 0 } == true) {
+                        onAvatarClick(user.userId, user.name, 1, 0)
+                    }
+                })
+            }
         // 底部输入栏
             ChatInputBar(
                 basicActionsOnly = useProvider,

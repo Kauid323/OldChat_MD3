@@ -23,7 +23,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Storefront
 import com.yhchat.oldchat.MiniStoreActivity
@@ -43,7 +42,7 @@ internal fun MiniAppsScreen(provider: com.yhchat.canary.messaging.ChatProvider, 
     val screens = rememberSaveableStateHolder()
     Surface(Modifier.fillMaxSize()) {
         Crossfade(pkg, Modifier.fillMaxSize(), animationSpec = tween(210), label = "miniLaunch") { current ->
-            if (current == null) screens.SaveableStateProvider("library") { library.Library(account, onBack, onSelect) }
+            if (current == null) screens.SaveableStateProvider("library") { library.Library(provider, account, onBack, onSelect) }
             else MiniAppPlayer(provider, account, current) { onSelect(null) }
         }
     }
@@ -52,14 +51,20 @@ internal fun MiniAppsScreen(provider: com.yhchat.canary.messaging.ChatProvider, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryState.Library(account: String, close: () -> Unit, launch: (MiniPackage) -> Unit) {
+private fun LibraryState.Library(provider: com.yhchat.canary.messaging.ChatProvider, account: String,
+    close: () -> Unit, launch: (MiniPackage) -> Unit) {
     val context = LocalContext.current.applicationContext
     val store = remember(account) { MiniPackages(context, account) }
+    val access = remember(provider, account) { provider.access(account) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<MiniPackage?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var credentials by remember { mutableStateOf(false) }
+    var updates by remember { mutableStateOf(false) }
+    var guide by remember { mutableStateOf(false) }
     fun refresh(openId: String? = null, action: () -> Unit = {}) {
         if (busy) return
         busy = true
@@ -96,8 +101,16 @@ private fun LibraryState.Library(account: String, close: () -> Unit, launch: (Mi
             })
         },
         floatingActionButton = {
-            if (!busy && packages.isNotEmpty()) ExtendedFloatingActionButton(
-                text = { Text("导入小程序") }, icon = { Icon(Icons.Default.Add, null) }, onClick = { importing = true })
+            Box {
+                ExtendedFloatingActionButton(text = { Text("更多") }, icon = { Icon(Icons.Default.MoreVert, null) },
+                    onClick = { if (!busy) more = true })
+                DropdownMenu(more && !busy, { more = false }) {
+                    DropdownMenuItem(text = { Text("开发者开放凭证") }, onClick = { more = false; credentials = true })
+                    DropdownMenuItem(text = { Text("导入本地 .cip 包（导入小程序）") }, onClick = { more = false; importing = true })
+                    DropdownMenuItem(text = { Text("检测全部更新") }, onClick = { more = false; updates = true })
+                    DropdownMenuItem(text = { Text("打造你自己的小程序") }, onClick = { more = false; guide = true })
+                }
+            }
         }
     ) { insets ->
         LazyColumn(Modifier.fillMaxSize().padding(insets), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 112.dp),
@@ -117,12 +130,7 @@ private fun LibraryState.Library(account: String, close: () -> Unit, launch: (Mi
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Icon(Icons.Default.Apps, null, Modifier.size(64.dp))
                         Text("还没有小程序", style = MaterialTheme.typography.headlineSmall)
-                        Text("从设备选择 .cip 文件，导入后就可以在这里打开。", style = MaterialTheme.typography.bodyMedium)
-                        Button({ importing = true }, Modifier.heightIn(min = 52.dp)) {
-                            Icon(Icons.Default.Add, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("导入小程序")
-                        }
+                        Text("点击右下角「更多」导入本地 .cip 文件，或前往小程序商店安装。", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -162,6 +170,9 @@ private fun LibraryState.Library(account: String, close: () -> Unit, launch: (Mi
         text = { Text("只导入可信来源的包。相同 ID 的包会替换已安装版本，并可读取该小程序保存的数据。") },
         confirmButton = { TextButton(onClick = { importing = false; picker.launch(arrayOf("*/*")) }) { Text("选择文件") } },
         dismissButton = { TextButton(onClick = { importing = false }) { Text("取消") } })
+    if (credentials) MiniAppDeveloperDialog(access) { credentials = false }
+    if (updates) MiniAppUpdatesDialog(access, packages, store, onChanged = { refresh() }, onClose = { updates = false })
+    if (guide) MiniAppCreateGuide(onImport = { importing = true }, onCredentials = { credentials = true }, onClose = { guide = false })
     removing?.let { pkg ->
         AlertDialog(onDismissRequest = { removing = null }, title = { Text("卸载${pkg.name}？") },
             text = { Text("本地数据会保留，重新安装相同 ID 的包后仍可读取。") },
