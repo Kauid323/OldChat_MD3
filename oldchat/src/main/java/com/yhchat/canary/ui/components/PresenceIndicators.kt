@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,15 +85,22 @@ fun TypingIndicator(
             }
         }
     }
-    AnimatedVisibility(users.isNotEmpty(), modifier = modifier,
-        enter = fadeIn(tween(220)) + expandVertically(tween(280), expandFrom = Alignment.Bottom),
-        exit = fadeOut(tween(180)) + shrinkVertically(tween(240), shrinkTowards = Alignment.Bottom)) {
+    // ChatScreen measures the bottom controls to set the message list's content padding.
+    // Keep this slot present and stable, even when nobody is typing, so transitions and
+    // participant changes cannot move the list's scroll anchor during a drag or fling.
+    val slotHeight = with(LocalDensity.current) {
+        maxOf(56.dp, MaterialTheme.typography.labelMedium.lineHeight.toDp() + 16.dp)
+    }
+    Box(modifier.fillMaxWidth().height(slotHeight), contentAlignment = Alignment.CenterStart) {
+    AnimatedVisibility(users.isNotEmpty(),
+        enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 4 },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 4 }) {
         val count = users.size.takeIf { it > 0 } ?: lastCount
         val text = if (count > 1) "$count 人正在输入……" else "正在输入……"
         Surface(onClick = { if (users.isNotEmpty()) showUsers = true }, enabled = users.isNotEmpty(),
             shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Row(Modifier.animateContentSize(tween(240)).heightIn(min = 36.dp).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val slots = maxOf(current.size, retained.size.coerceAtMost(4)).coerceIn(1, 4)
                 val width by animateDpAsState((28 + (slots - 1) * 18).dp, tween(240), label = "typingAvatarWidth")
@@ -121,6 +129,7 @@ fun TypingIndicator(
                 Icon(Icons.Default.ChevronRight, "查看正在输入的用户", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
     }
     if (showUsers) ModalBottomSheet(onDismissRequest = { showUsers = false }, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
