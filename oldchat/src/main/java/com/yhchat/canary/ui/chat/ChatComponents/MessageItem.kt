@@ -72,6 +72,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -204,6 +208,15 @@ fun MessageItem(
     onSplitFileClick: (String, String) -> Unit = { _, _ -> },
     senderOnline: Boolean = false
 ) {
+    if (message.msgDeleteTime != null) {
+        RecallMessageItem(message = message, modifier = modifier)
+        return
+    }
+    if (message.contentType == 9) {
+        TipMessageItem(message = message, modifier = modifier,
+            isMultiSelectMode = isMultiSelectMode, onAvatarClick = onAvatarClick)
+        return
+    }
     val context = LocalContext.current
     val formattedTimestamp = remember(message.sendTime) { formatTimestamp(message.sendTime) }
     val coroutineScope = rememberCoroutineScope()
@@ -282,16 +295,6 @@ fun MessageItem(
     // 关闭手势或切换方向、动作时复位。
     LaunchedEffect(message.msgId, isMultiSelectMode, swipeActionEnabled, swipeToQuoteDirection, swipeMessageAction) {
         if (swipeOffsetX.value != 0f) swipeOffsetX.snapTo(0f)
-    }
-
-    if (message.msgDeleteTime != null) {
-        RecallMessageItem(message = message, modifier = modifier)
-        return
-    }
-
-    if (message.contentType == 9) {
-        TipMessageItem(message = message, modifier = modifier)
-        return
     }
 
     var tagsExpanded by remember(message.msgId) { mutableStateOf(false) }
@@ -687,14 +690,31 @@ fun RecallMessageItem(
 @Composable
 fun TipMessageItem(
     message: ChatMessage,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isMultiSelectMode: Boolean = false,
+    onAvatarClick: (String, String, Int) -> Unit = { _, _, _ -> }
 ) {
+    val notice = message.content.systemNotice
+    val text = notice?.text ?: message.content.text ?: "系统提示"
+    val linkStyles = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold))
+    val annotated = buildAnnotatedString {
+        append(text)
+        if (!isMultiSelectMode) notice?.users?.forEachIndexed { index, user ->
+            if (user.userId > 0 && user.name.isNotBlank() && user.start >= 0 && user.end > user.start && user.end <= text.length &&
+                text.substring(user.start, user.end) == user.name) {
+                addLink(LinkAnnotation.Clickable("system-user-$index", linkStyles) {
+                    onAvatarClick("oldchat:${user.userId}", user.name, 1)
+                }, user.start, user.end)
+            }
+        }
+    }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center
     ) {
         Text(
-            text = message.content.text ?: "系统提示",
+            text = annotated,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

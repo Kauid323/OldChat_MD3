@@ -7,6 +7,7 @@ import com.yhchat.oldchat.api.Message
 import com.yhchat.oldchat.api.redPacketCard
 import com.yhchat.oldchat.api.miniAppCard
 import com.yhchat.oldchat.api.contactCard
+import com.yhchat.oldchat.api.systemNotice
 
 internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avatarUrl: String = avatar): ChatMessage {
     val preview = quote?.let { if (it.name.isBlank()) it.text else "${it.name}：${it.text}" }
@@ -15,7 +16,9 @@ internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avat
     val packet = redPacketCard()
     val app = miniAppCard()
     val card = contactCard()?.let { it.copy(avatar = contactAvatarUrl.ifBlank { it.avatar }) }
+    val notice = systemNotice()
     val content = when {
+        notice != null -> MessageContent(text = notice.text, systemNotice = notice)
         type == 5 || type == 7 || type == 8 -> MessageContent(text = body.ifBlank { displayText }, redPacket = packet, miniApp = app, contactCard = card)
         attachment == null || url == null -> MessageContent(text = displayText, quoteMsgText = preview)
         type == 2 -> MessageContent(imageUrl = url, width = attachment.width.toLong(), height = attachment.height.toLong())
@@ -26,6 +29,7 @@ internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avat
         else -> MessageContent(text = displayText)
     }
     val displayType = when {
+        type == 6 -> 9
         type == 1 || type == 5 || type == 7 || type == 8 -> type
         url == null -> 0
         type == 3 -> 11

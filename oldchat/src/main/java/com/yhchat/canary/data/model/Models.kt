@@ -99,7 +99,8 @@ data class MessageContent(
     val callText: String? = null,
     val callStatusText: String? = null,
     val width: Long? = null,
-    val height: Long? = null
+    val height: Long? = null,
+    val systemNotice: com.yhchat.oldchat.api.SystemNotice? = null
 )
 /**
  * 消息命令
