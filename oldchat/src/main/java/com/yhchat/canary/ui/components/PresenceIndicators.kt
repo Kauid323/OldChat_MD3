@@ -20,7 +20,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,16 +84,14 @@ fun TypingIndicator(
             }
         }
     }
-    // ChatScreen measures the bottom controls to set the message list's content padding.
-    // Keep this slot present and stable, even when nobody is typing, so transitions and
-    // participant changes cannot move the list's scroll anchor during a drag or fling.
-    val slotHeight = with(LocalDensity.current) {
-        maxOf(56.dp, MaterialTheme.typography.labelMedium.lineHeight.toDp() + 16.dp)
-    }
-    Box(modifier.fillMaxWidth().height(slotHeight), contentAlignment = Alignment.CenterStart) {
-    AnimatedVisibility(users.isNotEmpty(),
+    // The caller overlays this indicator above the composer. It has no reserved slot,
+    // so the message list keeps no blank gap when nobody is typing.
+    AnimatedVisibility(
+        visible = users.isNotEmpty(),
+        modifier = modifier,
         enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 4 },
-        exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 4 }) {
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 4 }
+    ) {
         val count = users.size.takeIf { it > 0 } ?: lastCount
         val text = if (count > 1) "$count 人正在输入……" else "正在输入……"
         Surface(onClick = { if (users.isNotEmpty()) showUsers = true }, enabled = users.isNotEmpty(),
@@ -129,7 +126,6 @@ fun TypingIndicator(
                 Icon(Icons.Default.ChevronRight, "查看正在输入的用户", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-    }
     }
     if (showUsers) ModalBottomSheet(onDismissRequest = { showUsers = false }, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -1100,13 +1100,6 @@ fun ChatScreen(
                 }
             }
 
-            key(chatId) {
-                com.yhchat.canary.ui.components.TypingIndicator(typingByChat[chatId].orEmpty(), onUserClick = { user ->
-                    if (user.userId.removePrefix("oldchat:").toLongOrNull()?.let { it > 0 } == true) {
-                        onAvatarClick(user.userId, user.name, 1, 0)
-                    }
-                })
-            }
         // 底部输入栏
             ChatInputBar(
                 basicActionsOnly = useProvider,
@@ -1211,6 +1204,20 @@ fun ChatScreen(
                     )
             )
         }  // 闭合底部悬浮控件列
+        // 输入状态浮在输入栏上方，不参与底部控件高度，也不在消息列表里占空白。
+        key(chatId) {
+            com.yhchat.canary.ui.components.TypingIndicator(
+                typingByChat[chatId].orEmpty(),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(y = -bottomOverlayPadding),
+                onUserClick = { user ->
+                    if (user.userId.removePrefix("oldchat:").toLongOrNull()?.let { it > 0 } == true) {
+                        onAvatarClick(user.userId, user.name, 1, 0)
+                    }
+                }
+            )
+        }
         }  // 闭合消息列表叠层区域
         }  // 闭合Column
         Column(
