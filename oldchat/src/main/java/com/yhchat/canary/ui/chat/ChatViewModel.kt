@@ -14,6 +14,7 @@ import com.yhchat.canary.data.model.MessageContent
 import com.yhchat.canary.messaging.AttachmentKind
 import com.yhchat.canary.messaging.ChatProvider
 import com.yhchat.canary.messaging.ProviderHistorySource
+import com.yhchat.oldchat.api.call
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 data class ChatUiState(
     val error: String? = null,
@@ -37,7 +39,8 @@ data class ChatUiState(
     val chatBackgroundUrl: String? = null,
     val uploadProgress: Float? = null,
     val scrollToMsgId: String? = null,
-    val groupRoles: Map<String, Int> = emptyMap()
+    val groupRoles: Map<String, Int> = emptyMap(),
+    val groupMemberCount: Int = 0
 )
 
 @HiltViewModel
@@ -202,10 +205,29 @@ class ChatViewModel @Inject constructor(
                 throw e
             } catch (_: Exception) { }
         }
+        suspend fun refreshGroupMemberCount() {
+            try {
+                val numericChatId = chatId.substringAfterLast(':').toLongOrNull() ?: return
+                val info = provider.access(chatId).call(
+                    "chats.getInfo",
+                    JSONObject().put("chat_id", numericChatId)
+                )
+                val count = (info.optJSONObject("chat") ?: info).optInt("member_count", 0)
+                if (chat.active() && count > 0) {
+                    state.update { it.copy(groupMemberCount = count) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { }
+        }
         // Load roles independently from message state; transient failures keep the last known roles.
-        com.yhchat.oldchat.cache.Reads.localOnly { refresh() }
+        com.yhchat.oldchat.cache.Reads.localOnly {
+            refresh()
+            refreshGroupMemberCount()
+        }
         // A cold group-members request must not occupy the newest-message RPC channel first.
         chat.headReady.await()
+        refreshGroupMemberCount()
         provider.updates(chatId).collect {
             if (!chat.active()) return@collect
             refresh()

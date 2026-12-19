@@ -1375,6 +1375,7 @@ fun ChatScreen(
                         chatType = chatType,
                         chatName = chatName,
                         avatarUrl = chatAvatarUrl,
+                        groupMemberCount = uiState.groupMemberCount,
                         online = chatType == 1 && (peerId in onlineUsers || messages.any {
                             it.direction != "right" && it.sender.chatId in onlineUsers
                         }),

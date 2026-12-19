@@ -57,6 +57,7 @@ fun ChatTopAppBar(
     chatType: Int,
     chatName: String,
     avatarUrl: String? = null,
+    groupMemberCount: Int = 0,
     showRefreshButton: Boolean,
     onBackClick: () -> Unit,
     onRefreshClick: () -> Unit,
@@ -126,6 +127,15 @@ fun ChatTopAppBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (chatType == 2 && groupMemberCount > 0) {
+                        Text(
+                            text = "$groupMemberCount 人",
+                            fontSize = 12.sp,
+                            color = topBarContentColor.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
             }

@@ -2,6 +2,8 @@ package com.yhchat.oldchat
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,9 +28,16 @@ internal inline fun <reified T : AccountActivity> Context.destination(owner: Str
 
 abstract class AccountActivity : ComponentActivity() {
     @Inject lateinit var provider: ChatProvider
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         val owner = intent.getStringExtra("owner") ?: return finish()
         setContent {
             val current by provider.account.collectAsStateWithLifecycle()
@@ -71,18 +80,16 @@ class PublishMomentActivity : AccountActivity() {
 class CourtActivity : AccountActivity() {
     @Composable override fun Content(owner: String) {
         val store = remember(owner) { CourtStore(provider.access(owner)) }
-        Box(Modifier.safeDrawingPadding()) {
-            CourtScreen(
-                store = store,
-                onBack = { finish() },
-                onProfile = { id ->
-                    if (id > 0L) startActivity(destination<UserDetailActivity>(owner).putExtra("peer", id))
-                },
-                onOpenReport = { targetType, targetId, chatId, title, summary, seqs, lines ->
-                    startReport(owner, targetType, targetId, chatId, title, summary, seqs, lines)
-                }
-            )
-        }
+        CourtScreen(
+            store = store,
+            onBack = { finish() },
+            onProfile = { id ->
+                if (id > 0L) startActivity(destination<UserDetailActivity>(owner).putExtra("peer", id))
+            },
+            onOpenReport = { targetType, targetId, chatId, title, summary, seqs, lines ->
+                startReport(owner, targetType, targetId, chatId, title, summary, seqs, lines)
+            }
+        )
     }
 }
 
@@ -97,20 +104,18 @@ class ReportActivity : AccountActivity() {
         val summary = intent.getStringExtra("targetSummary").orEmpty()
         val seqs = intent.getLongArrayExtra("messageSeqs")?.toList().orEmpty()
         val lines = intent.getStringArrayListExtra("previewLines")?.toList().orEmpty()
-        Box(Modifier.safeDrawingPadding()) {
-            ReportScreen(
-                store = store,
-                targetType = targetType,
-                targetId = targetId,
-                chatId = chatId,
-                targetTitle = title,
-                targetSummary = summary,
-                messageSeqs = seqs,
-                previewLines = lines,
-                onBack = { finish() },
-                onDone = { finish() }
-            )
-        }
+        ReportScreen(
+            store = store,
+            targetType = targetType,
+            targetId = targetId,
+            chatId = chatId,
+            targetTitle = title,
+            targetSummary = summary,
+            messageSeqs = seqs,
+            previewLines = lines,
+            onBack = { finish() },
+            onDone = { finish() }
+        )
     }
 }
 
