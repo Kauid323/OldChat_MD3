@@ -375,7 +375,7 @@ private fun CaseDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (data.canVote) {
-                            FilledButton(onClick = { voteDialog = true }) {
+                            Button(onClick = { voteDialog = true }) {
                                 Icon(Icons.Default.HowToVote, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (case.myVote.isNotBlank()) "修改投票" else "陪审投票")
@@ -449,7 +449,7 @@ private fun CaseDetailScreen(
     }
     gallery?.let { (images, index) ->
         if (images.isNotEmpty()) {
-            ImageViewer(images, index.coerceIn(0, images.lastIndex)) { gallery = null }
+            ImageViewer(images, index.coerceIn(0, images.lastIndex), onDismiss = { gallery = null })
         }
     }
     if (case != null && data != null) {
