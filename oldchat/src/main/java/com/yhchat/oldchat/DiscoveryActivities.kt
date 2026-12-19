@@ -27,13 +27,16 @@ import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.oldchat.api.*
 import com.yhchat.oldchat.api.Entry
 import com.yhchat.oldchat.cache.Reads
+import com.yhchat.oldchat.miniapp.MiniAppPublishDialog
+import com.yhchat.oldchat.miniapp.MiniPackage
 import com.yhchat.oldchat.miniapp.MiniPackages
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 
 @AndroidEntryPoint
 class MiniStoreActivity : AccountActivity() {
-    @Composable override fun Content(owner: String) = Browse(owner, Catalog.Apps)
+    @Composable override fun Content(owner: String) =
+        Browse(owner, Catalog.Apps, intent.getIntExtra("tab", 0))
 }
 
 @AndroidEntryPoint
@@ -47,14 +50,21 @@ class GroupDiscoverActivity : AccountActivity() {
 }
 
 @Composable
-private fun AccountActivity.Browse(owner: String, kind: Catalog) {
+private fun AccountActivity.Browse(owner: String, kind: Catalog, initialTab: Int = 0) {
     val access = remember(owner) { provider.access(owner) }
     val chat = intent.getStringExtra("chat")?.takeIf { it.substringBeforeLast(':') == owner }
         ?.substringAfterLast(':')?.toLongOrNull()?.takeIf { it > 0 }
     val packages = remember(owner) { MiniPackages(applicationContext, owner) }
     var installed by remember { mutableStateOf(emptyMap<String, Int>()) }
+    var installedPackages by remember { mutableStateOf(emptyList<MiniPackage>()) }
     var saved by remember { mutableStateOf(emptyList<Entry>()) }
-    var tab by rememberSaveable { mutableIntStateOf(if (kind == Catalog.Emoji && intent.getBooleanExtra("favorites", false)) 1 else 0) }
+    var tab by rememberSaveable {
+        mutableIntStateOf(when {
+            kind == Catalog.Emoji && intent.getBooleanExtra("favorites", false) -> 1
+            kind == Catalog.Apps -> initialTab.coerceIn(0, 2)
+            else -> 0
+        })
+    }
     var input by rememberSaveable { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
@@ -64,6 +74,7 @@ private fun AccountActivity.Browse(owner: String, kind: Catalog) {
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf("") }
     var joined by remember { mutableStateOf(emptyMap<String, Entry>()) }
+    var showPublish by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val local = kind == Catalog.Emoji && tab == 1
@@ -79,7 +90,10 @@ private fun AccountActivity.Browse(owner: String, kind: Catalog) {
     }
     LaunchedEffect(Unit) {
         perform {
-            if (kind == Catalog.Apps) installed = withContext(Dispatchers.IO) { packages.installed().associate { it.id to it.version } }
+            if (kind == Catalog.Apps) {
+                installedPackages = withContext(Dispatchers.IO) { packages.installed() }
+                installed = installedPackages.associate { it.id to it.version }
+            }
             if (kind == Catalog.Emoji) {
                 saved = access.favorites()
                 if (chat != null && saved.isNotEmpty() && input.isEmpty()) tab = 1
@@ -106,6 +120,8 @@ private fun AccountActivity.Browse(owner: String, kind: Catalog) {
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 navigationIcon = { IconButton({ finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
                 actions = {
+                    if (kind == Catalog.Apps && tab == 2) TextButton(enabled = !busy,
+                        onClick = { showPublish = true }) { Text("上架小程序") }
                     if (kind == Catalog.Groups && query.isBlank()) TextButton(onClick = { joined = emptyMap(); exclude = seen; refresh++ }) { Text("换一批") }
                     else if (!local) IconButton({ joined = emptyMap(); refresh++ }) { Icon(Icons.Default.Refresh, "刷新") }
                 })
@@ -199,6 +215,14 @@ private fun AccountActivity.Browse(owner: String, kind: Catalog) {
                 }) { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }, dismissButton = { TextButton({ selected = null }, enabled = !busy) { Text("关闭") } })
     }
+    if (showPublish) MiniAppPublishDialog(access, installedPackages, packages, initial = null,
+        onClose = { showPublish = false }, onPublished = {
+            scope.launch {
+                installedPackages = withContext(Dispatchers.IO) { packages.installed() }
+                installed = installedPackages.associate { it.id to it.version }
+                refresh++
+            }
+        })
 }
 
 @Composable

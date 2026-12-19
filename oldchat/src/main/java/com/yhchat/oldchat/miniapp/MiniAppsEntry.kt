@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Info
@@ -76,6 +77,8 @@ private fun LibraryState.Library(provider: com.yhchat.canary.messaging.ChatProvi
     var credentials by remember { mutableStateOf(false) }
     var updates by remember { mutableStateOf(false) }
     var guide by remember { mutableStateOf(false) }
+    var publish by remember { mutableStateOf(false) }
+    var publishTarget by remember { mutableStateOf<MiniPackage?>(null) }
     fun refresh(openId: String? = null, action: () -> Unit = {}) {
         if (busy) return
         busy = true
@@ -106,6 +109,9 @@ private fun LibraryState.Library(provider: com.yhchat.canary.messaging.ChatProvi
             TopAppBar(title = { Text("小程序", style = MaterialTheme.typography.headlineSmall) }, navigationIcon = {
                 IconButton(onClick = close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             }, actions = {
+                IconButton(enabled = !busy, onClick = { publishTarget = null; publish = true }) {
+                    Icon(Icons.Default.CloudUpload, "上架小程序")
+                }
                 FilledTonalButton(enabled = !busy, onClick = { market.launch(context.destination<MiniStoreActivity>(account)) }) {
                     Icon(Icons.Default.Storefront, null); Spacer(Modifier.width(6.dp)); Text("小程序商店")
                 }
@@ -116,6 +122,11 @@ private fun LibraryState.Library(provider: com.yhchat.canary.messaging.ChatProvi
                 ExtendedFloatingActionButton(text = { Text("更多") }, icon = { Icon(Icons.Default.MoreVert, null) },
                     onClick = { if (!busy) more = true })
                 DropdownMenu(more && !busy, { more = false }) {
+                    DropdownMenuItem(text = { Text("上架小程序") }, onClick = { more = false; publishTarget = null; publish = true })
+                    DropdownMenuItem(text = { Text("我发布的小程序") }, onClick = {
+                        more = false
+                        market.launch(context.destination<MiniStoreActivity>(account).putExtra("tab", 2))
+                    })
                     DropdownMenuItem(text = { Text("开发者开放凭证") }, onClick = { more = false; credentials = true })
                     DropdownMenuItem(text = { Text("导入本地 .cip 包（导入小程序）") }, onClick = { more = false; importing = true })
                     DropdownMenuItem(text = { Text("检测全部更新") }, onClick = { more = false; updates = true })
@@ -168,6 +179,8 @@ private fun LibraryState.Library(provider: com.yhchat.canary.messaging.ChatProvi
                             var showMenu by remember { mutableStateOf(false) }
                             IconButton({ showMenu = true }, enabled = !busy) { Icon(Icons.Default.MoreVert, "管理 ${pkg.name}") }
                             DropdownMenu(showMenu, { showMenu = false }) {
+                                DropdownMenuItem({ Text("上架到商店") },
+                                    { showMenu = false; publishTarget = pkg; publish = true })
                                 DropdownMenuItem({ Text("卸载", color = MaterialTheme.colorScheme.error) },
                                     { showMenu = false; removing = pkg })
                             }
@@ -184,6 +197,8 @@ private fun LibraryState.Library(provider: com.yhchat.canary.messaging.ChatProvi
     if (credentials) MiniAppDeveloperDialog(access) { credentials = false }
     if (updates) MiniAppUpdatesDialog(access, packages, store, onChanged = { refresh() }, onClose = { updates = false })
     if (guide) MiniAppCreateGuide(onImport = { importing = true }, onCredentials = { credentials = true }, onClose = { guide = false })
+    if (publish) MiniAppPublishDialog(access, packages, store, initial = publishTarget,
+        onClose = { publish = false; publishTarget = null }, onPublished = { refresh() })
     removing?.let { pkg ->
         AlertDialog(onDismissRequest = { removing = null }, title = { Text("卸载${pkg.name}？") },
             text = { Text("本地数据会保留，重新安装相同 ID 的包后仍可读取。") },

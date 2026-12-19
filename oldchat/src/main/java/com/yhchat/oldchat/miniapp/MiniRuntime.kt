@@ -363,7 +363,6 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
         }
         bind("create") { a ->
             val callback = a.checkfunction(2)
-            require(nodes.size < 8192) { "控件数量过多" }
             val node = MiniNode(a.checkjstring(1)) { name, args, answer ->
                 enqueue {
                     val values = arrayOf(lua(name), *args.map { lua(it) }.toTypedArray())

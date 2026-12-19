@@ -8,6 +8,8 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 internal data class MiniPackage(
     val id: String,
@@ -103,6 +105,43 @@ internal class MiniPackages(context: Context, account: String) {
             check(trash.deleteRecursively()) { "无法清理已卸载的小程序" }
             metaFile(pkg.id).delete()
         }
+    }
+
+    /** Package the installed, manifest-normalized files for uploading to the store. */
+    fun export(pkg: MiniPackage, target: File): File = synchronized(lock) {
+        require(validId(pkg.id))
+        val dir = File(root, pkg.id)
+        require(pkg.dir == dir && dir.isDirectory) { "小程序不属于当前账号" }
+        val parent = target.parentFile
+        if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+            error("无法创建导出目录")
+        }
+        if (target.exists() && !target.delete()) error("无法覆盖导出文件")
+        try {
+            val buffer = ByteArray(8192)
+            ZipOutputStream(target.outputStream().buffered()).use { zip ->
+                dir.walkTopDown().filter { it.isFile }
+                    .sortedBy { it.relativeTo(dir).invariantSeparatorsPath }
+                    .forEach { file ->
+                        val name = file.relativeTo(dir).invariantSeparatorsPath
+                        require(validPath(name)) { "小程序文件路径非法" }
+                        zip.putNextEntry(ZipEntry(name))
+                        file.inputStream().use { input ->
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                zip.write(buffer, 0, count)
+                            }
+                        }
+                        zip.closeEntry()
+                    }
+            }
+            require(target.length() in 1L..(16L * 1024 * 1024)) { "小程序包为空或超过 16MB" }
+        } catch (error: Throwable) {
+            target.delete()
+            throw error
+        }
+        target
     }
 
     // The presence of the target is the commit marker after a process interruption.
