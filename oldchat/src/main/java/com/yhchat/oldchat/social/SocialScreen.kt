@@ -1,11 +1,16 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 
 package com.yhchat.oldchat.social
 import com.yhchat.canary.ui.components.imageViewerThumbnail
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -31,6 +36,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.yhchat.oldchat.destination
@@ -63,10 +69,12 @@ internal val audiences = listOf("公开", "仅好友", "仅自己")
 internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long) -> Unit,
                        onImage: (Int) -> Unit, onLike: () -> Unit, onComment: (Int) -> Unit, onDelete: () -> Unit,
                        onReport: (() -> Unit)? = null, onMiniApp: (() -> Unit)? = null) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val time = remember(post.timeMs) {
         if (post.timeMs <= 0) "" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(post.timeMs))
     }
     var playbackError by remember(post.id) { mutableStateOf<String?>(null) }
+    var bodyMenu by remember(post.id) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.fillMaxWidth().animateContentSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -91,7 +99,17 @@ internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long
             }
             val miniAppPlaceholder = post.miniApp?.let { "[小程序] ${it.displayTitle}" }
             if (post.body.isNotBlank() && post.body != miniAppPlaceholder) {
-                Text(post.body, style = MaterialTheme.typography.bodyLarge)
+                Box {
+                    Text(post.body, style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { bodyMenu = true }))
+                    DropdownMenu(bodyMenu, { bodyMenu = false }) {
+                        DropdownMenuItem(text = { Text("复制文字") },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = {
+                                bodyMenu = false
+                                copyMomentText(context, post.body, "moment")
+                            })
+                    }
+                }
             }
             post.images.chunked(3).forEachIndexed { row, images ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -133,15 +151,35 @@ internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long
                 }
             }
             post.comments.forEachIndexed { index, comment ->
-                Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { onComment(index) },
+                var commentMenu by remember(post.id, index) { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(comment.name, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.widthIn(max = 112.dp).clickable { showUser(comment.userId) })
-                    Text((if (comment.replyTo.isBlank()) "" else "回复 ${comment.replyTo}：") + comment.body, Modifier.weight(1f))
+                    Box(Modifier.weight(1f)) {
+                        Text((if (comment.replyTo.isBlank()) "" else "回复 ${comment.replyTo}：") + comment.body,
+                            modifier = Modifier.fillMaxWidth().combinedClickable(
+                                onClick = { if (!busy) onComment(index) },
+                                onLongClick = { commentMenu = true }))
+                        DropdownMenu(commentMenu, { commentMenu = false }) {
+                            DropdownMenuItem(text = { Text("复制评论") },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = {
+                                    commentMenu = false
+                                    copyMomentText(context, comment.body, "moment_comment")
+                                })
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private fun copyMomentText(context: Context, text: String, label: String) {
+    if (text.isBlank()) return
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
 }
 
 @Composable
