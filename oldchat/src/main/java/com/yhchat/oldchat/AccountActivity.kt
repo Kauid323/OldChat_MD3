@@ -86,8 +86,31 @@ class CourtActivity : AccountActivity() {
             onProfile = { id ->
                 if (id > 0L) startActivity(destination<UserDetailActivity>(owner).putExtra("peer", id))
             },
+            onOpenCase = { caseId ->
+                startActivity(destination<CourtDetailActivity>(owner).putExtra("caseId", caseId))
+            },
             onOpenReport = { targetType, targetId, chatId, title, summary, seqs, lines ->
                 startReport(owner, targetType, targetId, chatId, title, summary, seqs, lines)
+            }
+        )
+    }
+}
+
+@AndroidEntryPoint
+class CourtDetailActivity : AccountActivity() {
+    @Composable override fun Content(owner: String) {
+        val store = remember(owner) { CourtStore(provider.access(owner)) }
+        val caseId = intent.getLongExtra("caseId", 0L)
+        if (caseId <= 0L) {
+            LaunchedEffect(Unit) { finish() }
+            return
+        }
+        CourtDetailScreen(
+            store = store,
+            id = caseId,
+            onBack = { finish() },
+            onProfile = { id ->
+                if (id > 0L) startActivity(destination<UserDetailActivity>(owner).putExtra("peer", id))
             }
         )
     }

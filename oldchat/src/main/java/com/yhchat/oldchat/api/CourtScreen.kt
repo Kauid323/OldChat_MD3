@@ -64,33 +64,24 @@ internal fun CourtScreen(
     store: CourtStore,
     onBack: () -> Unit,
     onProfile: (Long) -> Unit = {},
+    onOpenCase: (Long) -> Unit = {},
     onOpenReport: (targetType: String, targetId: Long, chatId: Long, title: String, summary: String,
                    messageSeqs: List<Long>, previewLines: List<String>) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     var filter by rememberSaveable { mutableStateOf(CaseFilter.OPEN) }
-    var selected by rememberSaveable { mutableStateOf<Long?>(null) }
     val positions = CaseFilter.entries.map { key(it) { rememberLazyListState() } }
     val list = store.lists.getValue(filter)
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val id = selected
     var rules by remember { mutableStateOf(false) }
     var filing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Pair<String, String>?>(null) }
-    BackHandler(enabled = id != null) { selected = null }
     LaunchedEffect(lifecycleOwner, filter) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             store.lists.getValue(filter).load(0)
         }
     }
-    if (id != null) {
-        key(id) {
-            CaseDetailScreen(store, id, { selected = null }, onProfile, { notice = it }, {
-                scope.launch { list.load(0) }
-            })
-        }
-    } else {
-        val position = positions[filter.ordinal]
+    val position = positions[filter.ordinal]
         val page = list.page
         val reputation = page?.myReputation ?: 100
         val canVote = page?.canVote ?: (reputation > 95)
@@ -147,7 +138,7 @@ internal fun CourtScreen(
                 ) {
                     if (page != null) {
                         items(page.rows, key = { it.id }) { row ->
-                            CourtCaseCard(row, avatarUrls, onClick = { selected = row.id })
+                            CourtCaseCard(row, avatarUrls, onClick = { onOpenCase(row.id) })
                         }
                     }
                     val nextOffset = page?.nextOffset
@@ -180,7 +171,26 @@ internal fun CourtScreen(
                 }
             )
         }
+    notice?.let { (title, message) ->
+        AlertDialog(
+            onDismissRequest = { notice = null },
+            title = { Text(title) },
+            text = { Text(message) },
+            confirmButton = { TextButton({ notice = null }) { Text("知道了") } }
+        )
     }
+}
+
+@Composable
+internal fun CourtDetailScreen(
+    store: CourtStore,
+    id: Long,
+    onBack: () -> Unit,
+    onProfile: (Long) -> Unit = {},
+    onChanged: () -> Unit = {}
+) {
+    var notice by remember { mutableStateOf<Pair<String, String>?>(null) }
+    CaseDetailScreen(store, id, onBack, onProfile, { notice = it }, onChanged)
     notice?.let { (title, message) ->
         AlertDialog(
             onDismissRequest = { notice = null },
