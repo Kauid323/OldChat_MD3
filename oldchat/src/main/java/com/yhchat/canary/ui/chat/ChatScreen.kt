@@ -4,6 +4,7 @@ import android.content.Context
 import com.yhchat.canary.messaging.attachmentPreview
 import com.yhchat.oldchat.EmojiStoreActivity
 import com.yhchat.oldchat.startReport
+import com.yhchat.oldchat.startShare
 import com.yhchat.oldchat.destination
 import android.content.Intent
 import android.graphics.Bitmap
@@ -850,6 +851,38 @@ fun ChatScreen(
                         } else {
                             viewModel.isMyMessage(message)
                         }
+                        val messageSeq = message.msgSeq ?: message.msgId.substringAfterLast(':').toLongOrNull()
+                        val numericChatId = chatId.substringAfterLast(':').toLongOrNull() ?: 0L
+                        val reportSeq = messageSeq ?: 0L
+                        val reportMessage: (() -> Unit)? = if (
+                            useProvider && !isMyMessage && message.msgDeleteTime == null &&
+                            message.content.systemNotice == null && reportSeq > 0L &&
+                            numericChatId > 0L
+                        ) {
+                            {
+                                val summary = message.attachmentPreview().replace('\n', ' ').trim()
+                                    .let { if (it.length > 80) it.take(80) + "…" else it }
+                                context.startReport(
+                                    userId, "message", reportSeq, numericChatId,
+                                    message.sender.name, summary.ifBlank { "[消息]" }
+                                )
+                            }
+                        } else null
+                        val miniAppCard = message.content.miniApp
+                        val miniAppStoreId = miniAppCard?.storeId ?: 0L
+                        val miniAppTitle = miniAppCard?.displayTitle.orEmpty()
+                        val miniAppAppId = miniAppCard?.appId.orEmpty()
+                        val reportMiniApp: (() -> Unit)? = if (
+                            useProvider && !isMyMessage && message.contentType == 8 &&
+                            miniAppStoreId > 0L
+                        ) {
+                            {
+                                context.startReport(
+                                    userId, "miniapp", miniAppStoreId, 0L,
+                                    miniAppTitle, "包名：$miniAppAppId"
+                                )
+                            }
+                        } else null
                         val itemModifier = Modifier.fillMaxWidth()
 
                         AnimatedMessageItem(
@@ -871,6 +904,11 @@ fun ChatScreen(
                                 multiSelectMode = true
                                 selectedMessageIds = setOf(message.msgId)
                             },
+                            onExternalShare = if (useProvider) {
+                                { target -> context.startShare(userId, target) }
+                            } else null,
+                            onReport = reportMessage,
+                            onReportMiniApp = reportMiniApp,
                             enableContextMenu = enableChatContextMenu && !multiSelectMode,
                             basicActionsOnly = useProvider,
                             // The reused message UI uses 100 for owners and 2 for admins.

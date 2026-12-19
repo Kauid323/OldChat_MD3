@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -67,6 +68,8 @@ fun MessageContextMenu(
     onMultiSelect: (() -> Unit)? = null,
     onOpenInInternalBrowser: (() -> Unit)? = null,
     onExternalShare: (() -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
+    onReportMiniApp: (() -> Unit)? = null,
     expanded: Boolean = true
 ) {
     val showAllMenuItems by rememberBooleanPreference(
@@ -80,6 +83,8 @@ fun MessageContextMenu(
     val items = buildList {
         onQuote?.let { add(MessageMenuEntry("引用", Icons.Default.FormatQuote, it)) }
         onForward?.let { add(MessageMenuEntry("转发", Icons.AutoMirrored.Filled.Send, it)) }
+        onReport?.let { add(MessageMenuEntry("举报消息", Icons.Default.Flag, it, error)) }
+        onReportMiniApp?.let { add(MessageMenuEntry("举报小程序", Icons.Default.Flag, it, error)) }
         add(
             MessageMenuEntry(
                 label = "复制与分享",

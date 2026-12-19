@@ -114,6 +114,25 @@ class ReportActivity : AccountActivity() {
     }
 }
 
+@AndroidEntryPoint
+class ShareActivity : AccountActivity() {
+    @Composable override fun Content(owner: String) {
+        val content = remember {
+            ShareContent(
+                title = intent.getStringExtra("shareTitle").orEmpty(),
+                summary = intent.getStringExtra("shareSummary").orEmpty(),
+                caption = intent.getStringExtra("shareCaption").orEmpty(),
+                mediaUrl = intent.getStringExtra("shareMediaUrl").orEmpty(),
+                mediaKind = intent.getStringExtra("shareMediaKind").orEmpty(),
+                fileName = intent.getStringExtra("shareFileName").orEmpty(),
+                fileSize = intent.getLongExtra("shareFileSize", 0L),
+                previewUrl = intent.getStringExtra("sharePreviewUrl").orEmpty()
+            )
+        }
+        ShareScreen(provider, owner, content) { finish() }
+    }
+}
+
 internal fun Context.startReport(
     owner: String,
     targetType: String,

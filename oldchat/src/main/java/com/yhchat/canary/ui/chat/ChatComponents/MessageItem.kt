@@ -191,6 +191,9 @@ fun MessageItem(
     onBlockUser: (String, String, String?) -> Unit = { _, _, _ -> },
     onSpeechToText: (String) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
+    onExternalShare: ((ChatMessage) -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
+    onReportMiniApp: (() -> Unit)? = null,
     onQuoteMessageClick: (String) -> Unit = {},
     memberPermission: Int? = null,
     groupOwnerId: String? = null,
@@ -242,10 +245,15 @@ fun MessageItem(
         onQuote(message.msgId, quotedText)
     }
     val externalShareMessage: () -> Unit = {
-        context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(android.content.Intent.EXTRA_TEXT, messageOperationText)
-        }, "分享"))
+        val custom = onExternalShare
+        if (custom != null) {
+            custom(message)
+        } else {
+            context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_TEXT, messageOperationText)
+            }, "分享"))
+        }
     }
     val canQuote = !basicActionsOnly || message.contentType in setOf(1, 2, 4, 10, 11)
     val canRepeatText = !basicActionsOnly || message.contentType == 1
@@ -578,7 +586,9 @@ fun MessageItem(
                     onRecall = { onRecall(message.msgId) },
                     onPlusOne = if (canRepeatText) ({ onPlusOne(message) }) else null,
                     onMultiSelect = onMultiSelect,
-                    onExternalShare = if (basicActionsOnly && message.contentType != 1) null else externalShareMessage
+                    onExternalShare = if (basicActionsOnly && message.contentType != 1) null else externalShareMessage,
+                    onReport = onReport,
+                    onReportMiniApp = onReportMiniApp
                 )
             }
 
@@ -940,6 +950,9 @@ fun AnimatedMessageItem(
     onBlockUser: (String, String, String?) -> Unit = { _, _, _ -> },
     onSpeechToText: (String) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
+    onExternalShare: ((ChatMessage) -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
+    onReportMiniApp: (() -> Unit)? = null,
     onQuoteMessageClick: (String) -> Unit = {},
     memberPermission: Int? = null,
     groupOwnerId: String? = null,
@@ -1013,6 +1026,9 @@ fun AnimatedMessageItem(
                     onBlockUser = onBlockUser,
                     onSpeechToText = onSpeechToText,
                     onPlusOne = onPlusOne,
+                    onExternalShare = onExternalShare,
+                    onReport = onReport,
+                    onReportMiniApp = onReportMiniApp,
                     onQuoteMessageClick = onQuoteMessageClick,
                     memberPermission = memberPermission,
                     groupOwnerId = groupOwnerId,
