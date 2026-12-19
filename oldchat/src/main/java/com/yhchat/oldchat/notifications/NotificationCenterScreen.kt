@@ -56,7 +56,8 @@ internal fun NotificationBell(access: OldAccess, moments: Boolean, open: () -> U
 @Composable
 internal fun NotificationCenterScreen(access: OldAccess, moments: Boolean, back: () -> Unit,
     profile: (Long) -> Unit, changed: () -> Unit,
-    imageViewer: @Composable (List<String>, Int, () -> Unit) -> Unit) {
+    imageViewer: @Composable (List<String>, Int, () -> Unit) -> Unit,
+    onMiniApp: (Moment) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -178,7 +179,7 @@ internal fun NotificationCenterScreen(access: OldAccess, moments: Boolean, back:
         }
     }
     selected?.let { row ->
-        MomentNoticeDetail(access, row, profile, { selected = null }, changed, imageViewer)
+        MomentNoticeDetail(access, row, profile, { selected = null }, changed, imageViewer, onMiniApp)
     }
 }
 
@@ -264,7 +265,8 @@ private fun MomentNoticeCard(row: MomentNotice, profile: (Long) -> Unit, open: (
 @Composable
 private fun MomentNoticeDetail(access: OldAccess, notice: MomentNotice, profile: (Long) -> Unit,
     close: () -> Unit, changed: () -> Unit,
-    imageViewer: @Composable (List<String>, Int, () -> Unit) -> Unit) {
+    imageViewer: @Composable (List<String>, Int, () -> Unit) -> Unit,
+    onMiniApp: (Moment) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var post by remember(notice.id) { mutableStateOf<Moment?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -309,7 +311,7 @@ private fun MomentNoticeDetail(access: OldAccess, notice: MomentNotice, profile:
                         }, { index ->
                             reply = row.comments.getOrNull(index)?.let { it.userId to it.name }
                             error = null; editing = true
-                        }, {})
+                        }, {}, onMiniApp = if (row.miniApp != null) { { onMiniApp(row) } } else null)
                 }
                 item { FilledTonalButton({ error = null; editing = true }, Modifier.fillMaxWidth(), enabled = !busy && !loading) {
                     Text(reply?.let { "回复 ${it.second}" } ?: "写评论")

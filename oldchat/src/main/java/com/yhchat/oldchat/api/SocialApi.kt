@@ -32,14 +32,17 @@ internal fun JSONObject.momentVideo(): MomentVideo? {
 
 internal fun Moment.resolveMomentMedia(urls: Map<String, String>): Moment = copy(
     avatar = urls[avatar].orEmpty(), images = images.mapNotNull { urls[it]?.takeIf(String::isNotBlank) },
-    video = video?.let { it.copy(url = urls[it.url].orEmpty(), thumbnail = urls[it.thumbnail].orEmpty()) }
+    video = video?.let { it.copy(url = urls[it.url].orEmpty(), thumbnail = urls[it.thumbnail].orEmpty()) },
+    miniApp = miniApp?.let { app ->
+        app.copy(icon = urls[app.icon] ?: app.icon, image = urls[app.image] ?: app.image)
+    }
 )
 
 data class Moment(
     val id: Long, val authorId: Long, val name: String, val avatar: String,
     val body: String, val images: List<String>, val timeMs: Long, val visibility: Int,
     val liked: Boolean, val likes: Int, val commentCount: Int, val comments: List<MomentComment>,
-    val video: MomentVideo? = null
+    val video: MomentVideo? = null, val miniApp: MiniAppCard? = null
 )
 
 class SocialApi internal constructor(private val rpc: Rpc) {
@@ -92,19 +95,33 @@ class SocialApi internal constructor(private val rpc: Rpc) {
             } else if (ids != null) {
                 List(ids.length()) { "ocmedia://pub/${ids.optLong(it)}/orig" }
             } else emptyList()
+            val authorName = author.name().ifBlank { row.text("author_name").ifBlank { uid.toString() } }
+            val miniApp = row.optJSONObject("miniapp")?.let { raw ->
+                parseMiniAppCard(raw)?.let { app ->
+                    app.copy(
+                        sharerUid = app.sharerUid.ifBlank { uid.toString() },
+                        sharerName = app.sharerName.ifBlank { authorName }
+                    )
+                }
+            }
             val body = row.text("body").ifBlank {
                 when {
                     row.has("video") -> "[视频]"
+                    miniApp != null -> "[小程序] ${miniApp.displayTitle}"
                     row.has("miniapp") -> "[小程序]"
                     else -> ""
                 }
             }
-            Moment(id, uid, author.name().ifBlank { row.text("author_name").ifBlank { uid.toString() } },
+            Moment(id, uid, authorName,
                 author.avatarRef(), body, images, if (time in 1..9999999999L) time * 1000 else time,
                 row.optInt("visibility"), row.optBoolean("liked"), row.optInt("like_count"),
-                row.optInt("comment_count", comments.size), comments, row.momentVideo())
+                row.optInt("comment_count", comments.size), comments, row.momentVideo(), miniApp)
         }.distinctBy { it.id }
-        val urls = session.links.avatars(rpc, session, rows.flatMap { it.images + it.avatar + listOfNotNull(it.video?.url, it.video?.thumbnail) })
+        val urls = session.links.avatars(rpc, session, rows.flatMap {
+            it.images + it.avatar + listOfNotNull(
+                it.video?.url, it.video?.thumbnail, it.miniApp?.icon, it.miniApp?.image
+            )
+        })
         return rows.map { it.resolveMomentMedia(urls) }
     }
 

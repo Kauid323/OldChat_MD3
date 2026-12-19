@@ -76,7 +76,11 @@ internal suspend fun OldAccess.installApp(item: Entry, packages: MiniPackages) =
     val url = api.avatars(s, listOf(ref))[ref].orEmpty()
     require(url.isNotBlank()) { "未获取到小程序下载地址" }
     val file = s.cache.resources.load(url, 16L * 1024 * 1024).file
-    file.inputStream().use { packages.install(it, item.appId, item.version, info.text("sha256").ifBlank { item.raw.text("sha256") }) }
+    file.inputStream().use {
+        packages.install(it, item.appId, item.version,
+            info.text("sha256").ifBlank { item.raw.text("sha256") },
+            storeId = item.id.toLongOrNull() ?: 0L, source = "store")
+    }
 }
 
 internal suspend fun OldAccess.join(entry: Entry, reason: String): Entry {

@@ -71,7 +71,7 @@ private fun LuaValue.hostValue(depth: Int = 0): Any? {
 internal class MiniRuntime(private val context: Context, private val pkg: MiniPackage,
     private val provider: com.yhchat.canary.messaging.ChatProvider, private val owner: String,
     private val hideKeyboard: () -> Unit, private val exit: () -> Unit,
-    launch: org.json.JSONObject = org.json.JSONObject(), private val onResult: ((Any?) -> Unit)? = null) {
+    launch: org.json.JSONObject = org.json.JSONObject(), private var onResult: ((Any?) -> Unit)? = null) {
     var page by mutableStateOf<MiniNode?>(null); private set
     var depth by mutableIntStateOf(0); private set
     var errorText by mutableStateOf<String?>(null); private set
@@ -91,6 +91,9 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
     private var lifecycle: LuaValue = LuaValue.NIL
     private var deadline = 0L
     @Volatile private var closed = false
+    @Volatile private var started = false
+    val isClosed get() = closed
+    val isStarted get() = started
     private var cleaning = false
     private val globals = Globals()
     private val network = MiniNetwork(::enqueue)
@@ -113,6 +116,8 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
     fun finishOpen(request: MiniAppLaunch, ok: Boolean, value: Any?, error: String?) {
         if (openRequest === request) { openRequest = null; request.done(ok, value, error) }
     }
+    fun setResultCallback(callback: ((Any?) -> Unit)?) { onResult = callback }
+    fun updateLaunch(launch: org.json.JSONObject) { services.updateLaunch(launch) }
     private val audio = MiniAudio(context, data, ::source, ::enqueue,
         emit = { name, args -> globals.get("app").get("emit").invoke(LuaValue.varargsOf(lua(name), args)) },
         requestRecordPermission = { recordPermissionRequested = true })
@@ -267,7 +272,10 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
         require(!path.startsWith("data/") && path.endsWith(".lua"))
         return asset(path).readBytes().inputStream().use { globals.load(it, "@$path", "t", globals) }
     }
-    fun start() = enqueue {
+    fun start() {
+        if (started) return
+        started = true
+        enqueue {
         globals.prepareMiniLua {
             if ((closed && !cleaning) || SystemClock.uptimeMillis() > deadline) throw ScriptStopped()
         }
@@ -291,7 +299,9 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
                 nodes.filter { it.kind == "lyrics" }.forEach { it.props["_musicTime"] = position }
             }
         }, 0, 100, MILLISECONDS)
+        }
     }
+
 
     private fun property(node: MiniNode, key: String, value: LuaValue) {
         val result = if (node.kind == "listview" && key == "items" && value.istable()) {
@@ -474,7 +484,8 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
             require(result == null || result.toString().toByteArray().size <= 65536) { "返回结果超过 64 KiB" }
             main.post { if (!closed) {
                 platform.setForeground(false)
-                if (onResult != null) onResult.invoke(result) else exit()
+                val callback = onResult
+                if (callback != null) callback.invoke(result) else exit()
             } }
             LuaValue.NONE
         }

@@ -75,6 +75,7 @@ internal class MiniHostServices(
     private val sequence = AtomicLong()
     private val random = SecureRandom()
     private val pending = ConcurrentHashMap<Long, (Boolean, Any?, String?) -> Unit>()
+    private var menuShareResult: ((Boolean, String?) -> Unit)? = null
     @Volatile private var closed = false
     private var globals: Globals? = null
     private val themeTable = LuaTable()
@@ -211,6 +212,38 @@ internal class MiniHostServices(
         }
     }
 
+    /** Native player menu entry: share the current package as a card or moment. */
+    fun shareFromMenu(moment: Boolean, onResult: (Boolean, String?) -> Unit) {
+        fun fail(message: String) { main.post { onResult(false, message) } }
+        if (closed) { onResult(false, "小程序已关闭"); return }
+        if (_shareRequest.value != null) { onResult(false, "已有分享等待确认"); return }
+        scope.launch {
+            try {
+                requireActive()
+                val spec = JSONObject().put("app_id", pkg.id)
+                val card = card(spec, moment)
+                val targets = if (!moment) provider.conversations(owner).mapNotNull { row ->
+                    requireActive()
+                    val number = row.chatId.removePrefix("$owner:").toLongOrNull()
+                    if (!row.chatId.startsWith("$owner:") || number == null || number <= 0) null
+                    else MiniShareTarget(number, row.name, row.chatType == 2)
+                }.distinctBy { it.id }.take(2000) else emptyList()
+                main.post {
+                    if (!active()) onResult(false, "账号已切换")
+                    else if (_shareRequest.value != null) onResult(false, "已有分享等待确认")
+                    else {
+                        menuShareResult = onResult
+                        _shareRequest.value = MiniHostShareRequest(sequence.incrementAndGet(), moment, pkg.name,
+                            card.optString("title").ifBlank { pkg.name },
+                            card.optString("desc").ifBlank { pkg.description }, "",
+                            card.toString(), targets)
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { fail(e.message ?: "无法准备分享") }
+        }
+    }
+
     /** Main-thread UI confirmation; selections must belong to the displayed snapshot. */
     fun submitShare(request: MiniHostShareRequest, selected: Set<Long>, content: String, visibility: Int) {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -259,7 +292,14 @@ internal class MiniHostServices(
     }
 
     private fun finishShare(token: Long, ok: Boolean, value: Any?, error: String?) {
-        main.post { if (_shareRequest.value?.token == token) _shareRequest.value = null }
+        main.post {
+            if (_shareRequest.value?.token == token) {
+                _shareRequest.value = null
+                val result = menuShareResult
+                menuShareResult = null
+                result?.invoke(ok, error)
+            }
+        }
         pending[token]?.invoke(ok, value, error)
     }
 
@@ -300,6 +340,7 @@ internal class MiniHostServices(
         scope.cancel()
         pending.clear()
         _shareRequest.value = null
+        menuShareResult = null
     }
 
     companion object {

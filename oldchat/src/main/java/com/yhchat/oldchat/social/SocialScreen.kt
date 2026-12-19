@@ -3,6 +3,7 @@
 package com.yhchat.oldchat.social
 import com.yhchat.canary.ui.components.imageViewerThumbnail
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
@@ -34,6 +36,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.yhchat.oldchat.destination
 import com.yhchat.oldchat.PublishMomentActivity
 import com.yhchat.oldchat.RecommendFriendActivity
+import com.yhchat.oldchat.MiniAppMessageActivity
 import com.yhchat.oldchat.startReport
 import com.yhchat.oldchat.MomentNotificationsActivity
 import com.yhchat.oldchat.notifications.NotificationBell
@@ -49,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yhchat.oldchat.api.Moment
+import com.yhchat.oldchat.api.MiniAppCard
 import com.yhchat.canary.ui.chat.ChatComponents.VideoMessageView
 import java.text.DateFormat
 import java.util.Date
@@ -58,7 +62,7 @@ internal val audiences = listOf("公开", "仅好友", "仅自己")
 @Composable
 internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long) -> Unit,
                        onImage: (Int) -> Unit, onLike: () -> Unit, onComment: (Int) -> Unit, onDelete: () -> Unit,
-                       onReport: (() -> Unit)? = null) {
+                       onReport: (() -> Unit)? = null, onMiniApp: (() -> Unit)? = null) {
     val time = remember(post.timeMs) {
         if (post.timeMs <= 0) "" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(post.timeMs))
     }
@@ -85,7 +89,10 @@ internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long
                     }
                 }
             }
-            if (post.body.isNotBlank()) Text(post.body, style = MaterialTheme.typography.bodyLarge)
+            val miniAppPlaceholder = post.miniApp?.let { "[小程序] ${it.displayTitle}" }
+            if (post.body.isNotBlank() && post.body != miniAppPlaceholder) {
+                Text(post.body, style = MaterialTheme.typography.bodyLarge)
+            }
             post.images.chunked(3).forEachIndexed { row, images ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     images.forEachIndexed { col, url ->
@@ -103,6 +110,9 @@ internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long
                     thumb = video.thumbnail.takeIf(String::isNotBlank), width = video.width.toLong(), height = video.height.toLong())
                 else Text("视频暂不可用，请刷新后重试", color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)
+            }
+            post.miniApp?.let { app ->
+                MomentMiniAppCard(app, enabled = !busy, onClick = { onMiniApp?.invoke() })
             }
             playbackError?.let { message ->
                 Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -132,6 +142,94 @@ internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long
             }
         }
     }
+}
+
+@Composable
+private fun MomentMiniAppCard(app: MiniAppCard, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.large,
+        color = colors.surfaceContainerHigh,
+        contentColor = colors.onSurface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (app.image.isNotBlank()) {
+                AsyncImage(
+                    app.image,
+                    contentDescription = "小程序封面",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(132.dp).clip(MaterialTheme.shapes.medium)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = colors.secondaryContainer,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    if (app.icon.isNotBlank()) {
+                        AsyncImage(
+                            app.icon,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Apps, null, Modifier.size(22.dp),
+                                tint = colors.onSecondaryContainer)
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        app.displayTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (app.description.isNotBlank()) {
+                        Text(
+                            app.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(Icons.Default.Apps, null, Modifier.size(13.dp), tint = colors.onSurfaceVariant)
+                Text(
+                    app.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+internal fun Context.openMomentMiniApp(account: String, post: Moment) {
+    val app = post.miniApp ?: return
+    val launch = app.launchFromMoment(post.id, post.authorId.toString(), post.name)
+    startActivity(destination<MiniAppMessageActivity>(account)
+        .putExtra("app_id", app.appId)
+        .putExtra("version", app.version)
+        .putExtra("name", app.name)
+        .putExtra("launch", launch.toString()))
 }
 
 @Composable
@@ -253,7 +351,10 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
                         onReport = if (post.authorId != self) { {
                             context.startReport(account, "moment", post.id, 0L, post.name,
                                 listOf(post.body.take(80), "作者 UID #${post.authorId}").filter(String::isNotBlank).joinToString(" · "))
-                        } } else null)
+                        } } else null,
+                        onMiniApp = if (post.miniApp != null) {
+                            { context.openMomentMiniApp(account, post) }
+                        } else null)
                 }
             }
             if (state.more) item {

@@ -61,6 +61,13 @@ data class MiniAppCard(
         .put("scene", "card").put("page", page).put("query", JSONObject(queryJson))
         .put("from", JSONObject().put("chat_type", if (chatType == 2) "group" else "direct")
             .put("chat_id", chatId).put("sender_uid", senderUid).put("sender_name", sharerName))
+
+    /** Moment cards identify the source as chat_type "moment" and the moment id as chat_id. */
+    fun launchFromMoment(momentId: Long, authorUid: String, authorName: String): JSONObject = JSONObject()
+        .put("scene", "card").put("page", page).put("query", JSONObject(queryJson))
+        .put("from", JSONObject().put("chat_type", "moment")
+            .put("chat_id", momentId.toString()).put("sender_uid", authorUid)
+            .put("sender_name", sharerName.ifBlank { authorName }))
 }
 
 private fun String.cardObject(): JSONObject? = if (!trimStart().startsWith('{')) null
@@ -82,6 +89,11 @@ fun Message.redPacketCard(): RedPacketCard? {
 fun Message.miniAppCard(): MiniAppCard? {
     if (deleted || type != 8) return null
     val row = body.cardObject()?.optJSONObject("miniapp") ?: return null
+    return parseMiniAppCard(row)
+}
+
+/** Shared by wire type 8 messages and `miniapp` fields embedded in moments. */
+internal fun parseMiniAppCard(row: JSONObject): MiniAppCard? {
     val id = row.text("app_id").trim().takeIf { it.isNotBlank() } ?: return null
     // Preserve malformed/unknown payloads as original text rather than launching with discarded parameters.
     if (row.has("query") && !row.isNull("query") && row.optJSONObject("query") == null) return null

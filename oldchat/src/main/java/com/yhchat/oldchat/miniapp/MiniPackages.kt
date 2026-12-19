@@ -17,7 +17,10 @@ internal data class MiniPackage(
     val entry: String,
     val dir: File,
     val icon: File?,
-    val description: String
+    val description: String,
+    val author: String = "",
+    val source: String = "local",
+    val storeId: Long = 0
 )
 
 /** Blocking operations. The caller owns the input stream and should use Dispatchers.IO. */
@@ -32,7 +35,7 @@ internal class MiniPackages(context: Context, account: String) {
     }
 
     fun install(input: InputStream, expectedId: String? = null, expectedVersion: Int? = null,
-                expectedHash: String = ""): MiniPackage = synchronized(lock) {
+                expectedHash: String = "", storeId: Long = 0, source: String = "local"): MiniPackage = synchronized(lock) {
         recover()
         val stage = File(root, ".stage")
         check(stage.mkdir()) { "无法创建小程序临时目录" }
@@ -69,7 +72,9 @@ internal class MiniPackages(context: Context, account: String) {
                 error("无法安装小程序")
             }
             if (previous.exists()) previous.deleteRecursively()
+            if (storeId > 0 || source != "local") saveMeta(pkg.id, storeId, source)
             pkg.copy(dir = target, icon = pkg.icon?.let { File(target, it.relativeTo(content).path) })
+                .let(::applyMeta)
         } finally {
             stage.deleteRecursively()
         }
@@ -80,7 +85,7 @@ internal class MiniPackages(context: Context, account: String) {
         root.listFiles().orEmpty().mapNotNull { dir ->
             if (!dir.isDirectory || !validId(dir.name)) return@mapNotNull null
             try {
-                manifest(dir).takeIf { it.id == dir.name }
+                manifest(dir).takeIf { it.id == dir.name }?.let(::applyMeta)
             } catch (_: Exception) {
                 null // A damaged package should not hide the remaining apps.
             }
@@ -96,6 +101,7 @@ internal class MiniPackages(context: Context, account: String) {
             val trash = File(root, ".removed")
             check(target.renameTo(trash)) { "无法卸载小程序" }
             check(trash.deleteRecursively()) { "无法清理已卸载的小程序" }
+            metaFile(pkg.id).delete()
         }
     }
 
@@ -179,8 +185,36 @@ internal class MiniPackages(context: Context, account: String) {
             ?.let { File(dir, it) }?.takeIf { it.isFile && it.length() in 1L..524288L && validImage(it) }
         return MiniPackage(
             id, name, version, json.optString("version_name").take(24).ifBlank { "v$version" },
-            entry, dir, icon, json.optString("description").take(300)
+            entry, dir, icon, json.optString("description").take(300),
+            json.optString("author").trim().take(40),
+            json.optString("source").trim().takeIf { it == "store" || it == "builtin" } ?: "local",
+            json.optString("store_id").toLongOrNull()?.takeIf { it > 0 } ?: 0
         )
+    }
+
+    private fun metaFile(id: String) = File(root, ".meta/$id.json")
+
+    private fun saveMeta(id: String, storeId: Long, source: String) {
+        val dir = File(root, ".meta")
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return
+        val old = readMeta(id)
+        val nextStoreId = if (storeId > 0) storeId else old?.optLong("store_id", 0L) ?: 0L
+        val nextSource = if (source != "local") source else old?.optString("source").orEmpty().ifBlank { "local" }
+        try {
+            metaFile(id).writeText(JSONObject().put("store_id", nextStoreId).put("source", nextSource).toString())
+        } catch (_: Exception) { }
+    }
+
+    private fun readMeta(id: String): JSONObject? = try {
+        val file = metaFile(id)
+        if (file.isFile && file.length() in 1L..4096L) JSONObject(file.readText()) else null
+    } catch (_: Exception) { null }
+
+    private fun applyMeta(pkg: MiniPackage): MiniPackage {
+        val meta = readMeta(pkg.id) ?: return pkg
+        val storeId = meta.optLong("store_id", 0L).takeIf { it > 0 } ?: pkg.storeId
+        val source = meta.optString("source").takeIf { it in setOf("store", "builtin") } ?: pkg.source
+        return pkg.copy(storeId = storeId, source = source)
     }
 
     private fun validImage(file: File): Boolean {

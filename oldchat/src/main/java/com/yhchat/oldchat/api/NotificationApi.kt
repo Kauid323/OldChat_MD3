@@ -87,13 +87,30 @@ internal suspend fun OldAccess.notificationMoment(id: Long): Moment = run { api,
         else if (mediaIds != null) List(mediaIds.length()) { "ocmedia://pub/${mediaIds.optLong(it)}/orig" }
         else emptyList()
     val video = row.momentVideo()
-    val urls = api.avatars(session, images + author.avatarRef() + listOfNotNull(video?.url, video?.thumbnail))
+    val authorName = author.name().ifBlank { "用户" }
+    val miniApp = row.optJSONObject("miniapp")?.let { raw ->
+        parseMiniAppCard(raw)?.let { app ->
+            app.copy(
+                sharerUid = app.sharerUid.ifBlank { author.optLong("user_id", row.optLong("user_id")).toString() },
+                sharerName = app.sharerName.ifBlank { authorName }
+            )
+        }
+    }
+    val urls = api.avatars(session, images + author.avatarRef() + listOfNotNull(
+        video?.url, video?.thumbnail, miniApp?.icon, miniApp?.image
+    ))
     val time = row.optLong("created_at")
-    Moment(id, author.optLong("user_id", row.optLong("user_id")), author.name().ifBlank { "用户" },
+    Moment(id, author.optLong("user_id", row.optLong("user_id")), authorName,
         author.avatarRef(), row.text("body").ifBlank {
-            when { row.has("video") -> "[视频]"; row.has("miniapp") -> "[小程序]"; else -> "" }
+            when {
+                row.has("video") -> "[视频]"
+                miniApp != null -> "[小程序] ${miniApp.displayTitle}"
+                row.has("miniapp") -> "[小程序]"
+                else -> ""
+            }
         }, images, if (time in 1..9999999999L) time * 1000 else time,
-        row.optInt("visibility"), row.optBoolean("liked"), row.optInt("like_count"), row.optInt("comment_count", comments.size), comments, video)
+        row.optInt("visibility"), row.optBoolean("liked"), row.optInt("like_count"),
+        row.optInt("comment_count", comments.size), comments, video, miniApp)
         .resolveMomentMedia(urls)
 }
 
