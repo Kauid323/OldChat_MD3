@@ -5,6 +5,20 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+val signingProperties = java.util.Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
+fun signingValue(property: String, environment: String): String? =
+    System.getenv(environment)?.takeIf { it.isNotBlank() }
+        ?: signingProperties.getProperty(property)?.takeIf { it.isNotBlank() }
+
+val releaseKeystore = signingValue("storeFile", "ANDROID_KEYSTORE_FILE")?.let { rootProject.file(it) }
+val releaseStorePassword = signingValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingValue("keyAlias", "ANDROID_KEY_ALIAS")
+val releaseKeyPassword = signingValue("keyPassword", "ANDROID_KEY_PASSWORD")
+
 android {
     namespace = "com.oldchat.md3"
     compileSdk = 37
@@ -22,8 +36,24 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
         isCoreLibraryDesugaringEnabled = true
     }
+    signingConfigs {
+        val keystoreFile = releaseKeystore
+        val storePasswordValue = releaseStorePassword
+        val keyAliasValue = releaseKeyAlias
+        val keyPasswordValue = releaseKeyPassword
+        if (keystoreFile != null && keystoreFile.isFile &&
+            storePasswordValue != null && keyAliasValue != null && keyPasswordValue != null) {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = storePasswordValue
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

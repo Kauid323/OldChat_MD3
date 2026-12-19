@@ -8,5 +8,7 @@ local.properties
 *.keystore
 *.apk
 *.aab
+keystore/
+keystore.properties
 .env
 .DS_Store

@@ -24,9 +24,10 @@
 
 - `app` 提供 Android 启动入口、Hilt 注入和 APK 打包，应用 ID 为 `com.oldchat.md3`。
 - `oldchat` 包含登录、会话、联系人、群管理、动态、个人资料、小程序和网络协议。所需的数据模型已随源码迁入，不需要云湖工程或其他本地仓库。
-- 使用 JDK 21、Android SDK 37.1 和仓库内的 Gradle Wrapper。签名密钥不随仓库分发。
+- 使用 JDK 21、Android SDK 37.1 和仓库内的 Gradle Wrapper。签名密钥不随仓库分发，CI 使用仓库 Secrets 中的签名密钥为 Release APK 签名。
+- 本地构建签名：在仓库根目录创建不提交的 `keystore.properties`（`storeFile`、`storePassword`、`keyAlias`、`keyPassword`），或设置同名环境变量 `ANDROID_KEYSTORE_FILE`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。未配置密钥时 Release 输出未签名 APK。
 - 推送到 `main` 会自动构建。也可以在 [OldChat Android](https://github.com/Kauid323/OldChat_MD3/actions/workflows/android.yml) 选择 **Run workflow → main → Run workflow** 手动触发。[工作流配置](.github/workflows/android.yml)
-- 打开对应运行记录，在 **Artifacts** 分别下载 `OldChat-MD3-debug` 和 `OldChat-MD3-release-unsigned`。解压后，Debug APK 可直接安装，启用 R8 的 Release APK 需要自行签名。两个构建并行执行，Debug APK 上传后再运行单元测试。
+- 打开对应运行记录，在 **Artifacts** 分别下载 `OldChat-MD3-debug` 和 `OldChat-MD3-release`。解压后两个 APK 都可直接安装，Release APK 已启用 R8 并完成签名。两个构建并行执行，Debug APK 上传后再运行单元测试。
 
 ## 来源与授权
 
