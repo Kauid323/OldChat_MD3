@@ -10,6 +10,9 @@ import com.yhchat.oldchat.api.SocialProfile
 
 enum class AttachmentKind { IMAGE, VIDEO, VOICE, FILE }
 
+/** A login saved locally for quick switching; the token stays in the encrypted session store. */
+data class LocalAccount(val userId: Long, val name: String)
+
 /** Safe for quotes and clipboard actions: never include temporary download URLs. */
 fun ChatMessage.attachmentPreview(): String = when (contentType) {
     2 -> "[图片]"
@@ -47,6 +50,14 @@ interface ChatProvider {
     }
     suspend fun sendEmailCode(email: String, purpose: String = "register") {
         throw UnsupportedOperationException("当前客户端不支持邮箱验证码")
+    }
+    suspend fun localAccounts(): List<LocalAccount> = emptyList()
+    suspend fun switchAccount(userId: Long) {
+        throw UnsupportedOperationException("当前客户端不支持切换旧聊账号")
+    }
+    /** Show the login screen to add another account without removing saved accounts. */
+    suspend fun startAddAccount() {
+        throw UnsupportedOperationException("当前客户端不支持添加旧聊账号")
     }
     suspend fun logout()
     suspend fun profile(user: String, target: Long): SocialProfile

@@ -30,6 +30,7 @@ import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.components.rememberSharedPreferences
 import com.yhchat.canary.ui.components.rememberStringPreference
 import com.yhchat.oldchat.api.*
+import com.yhchat.canary.messaging.ChatProvider
 import com.yhchat.canary.messaging.notifications.ChatNotifications
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -49,7 +50,7 @@ class SettingsActivity : AccountActivity() {
                 startActivity(destination<UserDetailActivity>(owner).putExtra("peer", peer))
             })
         } else {
-            SettingsHomeScreen(category, { finish() }) { startActivity(destination<SettingsActivity>(owner).putExtra("category", it)) }
+            SettingsHomeScreen(category, provider, { finish() }) { startActivity(destination<SettingsActivity>(owner).putExtra("category", it)) }
         }
     }
 }
@@ -65,9 +66,10 @@ private val categories = listOf(
 )
 
 @Composable
-private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open: (String) -> Unit) {
+private fun SettingsHomeScreen(category: String?, provider: ChatProvider, onBackClick: () -> Unit, open: (String) -> Unit) {
     val context = LocalContext.current
     var search by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAccountSwitcher by rememberSaveable { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     androidx.activity.compose.BackHandler(search != null) { search = null }
     Scaffold(
@@ -96,13 +98,20 @@ private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open:
     ) { innerPadding ->
         LazyColumn(Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection).padding(innerPadding),
             contentPadding = PaddingValues(vertical = 16.dp)) {
+            val query = search.orEmpty().trim()
+            val switchMatches = search.isNullOrBlank() || "切换账号".contains(query, true)
             if (search != null) item {
                 OutlinedTextField(search.orEmpty(), { search = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                     singleLine = true, label = { Text("搜索设置分类或功能") }, shape = MaterialTheme.shapes.extraLarge)
             }
+            if (category == null && switchMatches) item {
+                SettingsGroup("账号", listOf({
+                    SettingsItemCell(Icons.Default.SwitchAccount, "切换账号", "查看并切换本机保存的旧聊账号", { showAccountSwitcher = true })
+                }))
+            }
             if (category == null) item {
-                val matches = categories.filter { (it.title + it.summary).contains(search.orEmpty().trim(), true) }
-                if (matches.isEmpty()) Text("没有匹配的设置", Modifier.padding(24.dp))
+                val matches = categories.filter { (it.title + it.summary).contains(query, true) }
+                if (matches.isEmpty() && !switchMatches) Text("没有匹配的设置", Modifier.padding(24.dp))
                 SettingsGroup(items = matches.map<Section, @Composable () -> Unit> { entry ->
                     { SettingsItemCell(entry.icon, entry.title, entry.summary, { open(entry.title) }) }
                 })
@@ -155,6 +164,9 @@ private fun SettingsHomeScreen(category: String?, onBackClick: () -> Unit, open:
                 ))
             }
         }
+    }
+    if (showAccountSwitcher) {
+        AccountSwitcherSheet(provider) { showAccountSwitcher = false }
     }
 }
 

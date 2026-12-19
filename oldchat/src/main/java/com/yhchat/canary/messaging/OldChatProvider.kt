@@ -490,8 +490,8 @@ internal class OldChatProvider(
 
     private suspend fun expire(current: Session) = lock.withLock {
         if (session === current) {
-            store.clear()
-            publish(null)
+            val next = runCatching { store.remove(current.userId) }.getOrNull()
+            publish(next)
         }
     }
     private val Session.key get() = "oldchat:$userId"
@@ -550,11 +550,28 @@ internal class OldChatProvider(
         OldChatApi(transport).sendEmailCode(email, purpose)
     }
 
+    override suspend fun localAccounts(): List<LocalAccount> = withContext(Dispatchers.IO) {
+        store.accounts()
+    }
+
+    override suspend fun switchAccount(userId: Long) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (session?.userId != userId) {
+                val next = store.activate(userId) ?: throw IllegalStateException("本机未保存该账号，请重新登录")
+                publish(next)
+            }
+        }
+    }
+
+    override suspend fun startAddAccount() = withContext(Dispatchers.IO) {
+        lock.withLock { publish(null) }
+    }
+
     override suspend fun logout() = withContext(Dispatchers.IO) {
-        val previous = lock.withLock {
-            val old = session
-            store.clear()
-            publish(null)
+        val previous: Session? = lock.withLock {
+            val old = session ?: return@withLock null
+            val next = runCatching { store.remove(old.userId) }.getOrNull()
+            publish(next)
             old
         }
         if (previous != null) runCatching { previous.api.logout(previous) }

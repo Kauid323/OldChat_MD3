@@ -42,6 +42,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.yhchat.canary.data.model.Contact
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.messaging.ChatProvider
+import com.yhchat.canary.messaging.LocalAccount
 import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.oldchat.api.*
 import com.yhchat.oldchat.home.*
@@ -74,6 +75,7 @@ fun OldChatRoot(provider: ChatProvider) {
 private fun Login(provider: ChatProvider) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var savedAccounts by remember { mutableStateOf<List<LocalAccount>>(emptyList()) }
     var register by rememberSaveable { mutableStateOf(false) }
     var id by rememberSaveable { mutableStateOf("") }
     var nickname by rememberSaveable { mutableStateOf("") }
@@ -87,6 +89,10 @@ private fun Login(provider: ChatProvider) {
     var sendingCode by remember { mutableStateOf(false) }
     var cooldown by remember { mutableIntStateOf(0) }
     var legal by remember { mutableStateOf<LegalDocument?>(null) }
+
+    LaunchedEffect(provider) {
+        savedAccounts = runCatching { provider.localAccounts() }.getOrDefault(emptyList())
+    }
 
     // 与旧聊一致：验证码 120 秒内不可重复发送。
     LaunchedEffect(cooldown) {
@@ -225,6 +231,23 @@ private fun Login(provider: ChatProvider) {
             error = null
         }, enabled = !busy) {
             Text(if (register) "已有账号？返回登录" else "还没有账号？注册新账号")
+        }
+        if (savedAccounts.isNotEmpty()) {
+            TextButton(onClick = {
+                if (busy) return@TextButton
+                scope.launch {
+                    try {
+                        provider.restore()
+                        if (provider.account.value == null) provider.switchAccount(savedAccounts.first().userId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = e.message ?: "无法返回已有账号"
+                    }
+                }
+            }, enabled = !busy) {
+                Text("返回已有账号")
+            }
         }
     }
     legal?.let { LegalDocumentDialog(it) { legal = null } }
@@ -437,6 +460,7 @@ private fun Account(panel: AccountPanelState, provider: ChatProvider, account: S
         }
     }
     if (confirm) AlertDialog({ confirm = false }, title = { Text("退出旧聊登录？") },
-        confirmButton = { TextButton({ scope.launch { provider.logout() } }) { Text("退出") } },
+        text = { Text("将退出当前账号；如果本机还有其他已保存账号，会自动切换到下一个。本地缓存会保留。") },
+        confirmButton = { TextButton({ confirm = false; scope.launch { provider.logout() } }) { Text("退出") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
 }
