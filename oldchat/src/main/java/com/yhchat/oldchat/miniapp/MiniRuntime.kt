@@ -341,7 +341,13 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
             }
         }
         if (key in listOf("src", "image", "url") && result is String) {
-            node.props["imageData"] = runCatching { picture(result).takeIf { it.length() <= 4_194_304 }?.readBytes() }.getOrNull()
+            // Keep a host-validated file for Coil so local images use its memory cache.
+            // Reading the whole file into a ByteArray here made every rebuilt image node
+            // decode again and copied up to 4 MiB per image on the Lua worker.
+            val file = runCatching { picture(result) }.getOrNull()
+                ?.takeIf { it.length() in 1L..4_194_304L }
+            if (file != null) node.props["imageFile"] = file else node.props.remove("imageFile")
+            node.props.remove("imageData")
         }
     }
     private fun bridge() = LuaTable().apply {

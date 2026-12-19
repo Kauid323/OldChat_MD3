@@ -30,6 +30,7 @@ import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -49,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import kotlin.math.round
 
 private fun Any?.number(default: Float = 0f): Float = when (this) {
@@ -778,7 +781,8 @@ private fun badgeLabel(value: Int) = if (value > 99) "99+" else value.toString()
 @Composable
 private fun MiniNode.Cell(modifier: Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (props["imageData"] != null || props["image"] != null || props["icon"] != null) Picture(Modifier.size(32.dp))
+        if (props["imageFile"] != null || props["imageData"] != null || props["image"] != null ||
+            props["icon"] != null) Picture(Modifier.size(32.dp))
         Column(Modifier.weight(1f)) {
             Text(str("title"), style = MaterialTheme.typography.bodyLarge)
             val subtitle = str("subtitle", str("sub"))
@@ -792,10 +796,11 @@ private fun MiniNode.Cell(modifier: Modifier) {
 
 @Composable
 private fun MiniNode.Picture(modifier: Modifier) {
+    val context = LocalContext.current
     val source = str("src", str("image", str("url")))
     val tint = props["tint"] ?: props["color"]
     if (kind == "icon" || source.startsWith("icon:") || source.startsWith("slot:") ||
-        (kind == "cell" && source.isEmpty() && props["imageData"] == null)) {
+        (kind == "cell" && source.isEmpty() && props["imageFile"] == null && props["imageData"] == null)) {
         val name = str("name", str("icon", source))
         val icon = miniMaterialIcon(name)
         val description = str("description").ifBlank {
@@ -804,9 +809,36 @@ private fun MiniNode.Picture(modifier: Modifier) {
         Icon(icon?.image ?: miniIcon(name), description, modifier, tint = palette(tint, MaterialTheme.colorScheme.onSurface))
     } else {
         // The host resolves package resources. Never let a script give Coil a host file path.
-        val model = props["imageData"] as? ByteArray ?: source.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        val file = props["imageFile"] as? java.io.File
+        val bytes = props["imageData"] as? ByteArray
+        val url = source.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        val model = file ?: bytes ?: url
+        val request = remember(model, source) {
+            when {
+                file != null -> ImageRequest.Builder(context)
+                    .data(file)
+                    .memoryCacheKey("miniapp-file:${file.absolutePath}:${file.lastModified()}:${file.length()}")
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .crossfade(false)
+                    .build()
+                bytes != null -> ImageRequest.Builder(context)
+                    .data(bytes)
+                    .memoryCacheKey("miniapp-bytes:$source:${bytes.size}")
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .crossfade(false)
+                    .build()
+                url != null -> ImageRequest.Builder(context)
+                    .data(url)
+                    // Keep repeated rows/screens on the decoded bitmap when Coil's
+                    // interceptor re-resolves the same media URL on a page rebuild.
+                    .memoryCacheKey("miniapp-url:$url")
+                    .crossfade(false)
+                    .build()
+                else -> null
+            }
+        }
         AsyncImage(
-            model = model, contentDescription = str("description").ifEmpty { null }, modifier = modifier,
+            model = request, contentDescription = str("description").ifEmpty { null }, modifier = modifier,
             colorFilter = if (tint == null || tint == "none") null else ColorFilter.tint(palette(tint, Color.Unspecified)),
             contentScale = when (str("fit", str("scale"))) {
                 "fit", "contain" -> ContentScale.Fit

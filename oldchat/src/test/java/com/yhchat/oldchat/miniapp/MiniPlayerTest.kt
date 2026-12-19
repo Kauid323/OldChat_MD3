@@ -1,6 +1,7 @@
 package com.yhchat.oldchat.miniapp
 
 import android.os.Looper
+import java.io.File
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -76,7 +77,8 @@ class MiniPlayerTest {
             val page = checkNotNull(runtime.page)
             assertEquals("首页", page.props["title"])
             assertEquals("home", page.children.single().children.first().props["text"])
-            assertArrayEquals("sample".toByteArray(), page.children.single().children.last().props["imageData"] as ByteArray)
+            val image = page.children.single().children.last().props["imageFile"] as File
+            assertArrayEquals("sample".toByteArray(), image.readBytes())
         } finally { runtime.dispose() }
     }
 }
