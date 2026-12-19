@@ -301,6 +301,7 @@ private fun MiniNode.Linear(modifier: Modifier) {
     val gravity = str("gravity")
     var m = modifier
     if (scroll) {
+        val node = this
         val state = rememberScrollState(scrollOffset)
         DisposableEffect(state) { onDispose { scrollOffset = state.value } }
         val density = LocalDensity.current.density
@@ -322,8 +323,8 @@ private fun MiniNode.Linear(modifier: Modifier) {
             var nearEnd = false
             snapshotFlow { Triple(state.value, state.maxValue, state.viewportSize) }.collect { (value, max, viewport) ->
                 if (viewport <= 0) return@collect
-                props["scroll_x"] = if (row) value / density else 0f
-                props["scroll_y"] = if (row) 0f else value / density
+                node.scrollX = if (row) value / density else 0f
+                node.scrollY = if (row) 0f else value / density
                 if (bound("on_scroll")) event("on_scroll", if (row) value / density else 0f, if (row) 0f else value / density)
                 val next = max - value <= viewport / 4
                 if (next && !nearEnd) event("on_reach_bottom", this@Linear)
@@ -697,6 +698,7 @@ private fun MiniNode.TabPages(modifier: Modifier, items: List<*>, page: Boolean)
 
 @Composable
 private fun MiniNode.Listing(modifier: Modifier) {
+    val node = this
     val rows = props["items"] as? List<*>
     val count = maxOf(children.size, rows?.size ?: num("count").toInt().coerceIn(0, 1000000))
     val list = rememberLazyListState(listIndex, scrollOffset)
@@ -731,9 +733,9 @@ private fun MiniNode.Listing(modifier: Modifier) {
             val first = layout.visibleItemsInfo.firstOrNull()?.index ?: 0
             val top = !list.canScrollBackward
             val bottom = !list.canScrollForward
-            props["_firstVisible"] = layout.visibleItemsInfo.firstOrNull()?.index?.plus(1) ?: 0
-            props["_lastVisible"] = layout.visibleItemsInfo.lastOrNull()?.index?.plus(1) ?: 0
-            props["_atBottom"] = bottom
+            node.firstVisible = layout.visibleItemsInfo.firstOrNull()?.index?.plus(1) ?: 0
+            node.lastVisible = layout.visibleItemsInfo.lastOrNull()?.index?.plus(1) ?: 0
+            node.atBottom = bottom
             if (bound("on_scroll")) event("on_scroll", first + 1, layout.visibleItemsInfo.size, layout.totalItemsCount)
             if (top && !atTop) event("on_reach_top", this@Listing)
             if (bottom && !atBottom) event("on_reach_bottom", this@Listing)

@@ -44,7 +44,7 @@ internal fun miniWidgetPresentation(node: MiniNode, modifier: Modifier): Modifie
         snapshotFlow { node.pendingWidgetCommands("post") }.collect { commands ->
             if (commands.isNotEmpty()) {
                 // A node can receive post() before it has ever entered composition.
-                snapshotFlow { node.props["_measuredWidth"] != null }.first { it }
+                snapshotFlow { node.measured }.first { it }
                 withFrameNanos { }
                 withFrameNanos { }
                 for (posted in commands) {
@@ -103,10 +103,11 @@ internal fun miniWidgetPresentation(node: MiniNode, modifier: Modifier): Modifie
     }
     return modifier.onGloballyPositioned { coordinates ->
         val position = coordinates.positionOnScreen()
-        node.props["_measuredWidth"] = coordinates.size.width / density
-        node.props["_measuredHeight"] = coordinates.size.height / density
-        node.props["_screenX"] = position.x / density
-        node.props["_screenY"] = position.y / density
+        node.measuredWidth = coordinates.size.width / density
+        node.measuredHeight = coordinates.size.height / density
+        node.screenX = position.x / density
+        node.screenY = position.y / density
+        if (!node.measured) node.measured = true
     }.graphicsLayer {
         alpha = when {
             node.props["visibility"] == "invisible" -> 0f

@@ -20,6 +20,18 @@ internal class MiniNode(val kind: String, private val dispatch: (String, Array<o
     var scrollOffset = 0
     var listIndex = 0
     var lastScrollCommand: Any? = null
+    // These change on every scroll frame. Keeping them out of the snapshot-backed
+    // props map avoids invalidating every visible widget while scrolling.
+    @Volatile var measuredWidth: Float? = null
+    @Volatile var measuredHeight: Float? = null
+    @Volatile var screenX: Float? = null
+    @Volatile var screenY: Float? = null
+    @Volatile var scrollX: Float? = null
+    @Volatile var scrollY: Float? = null
+    @Volatile var firstVisible: Int? = null
+    @Volatile var lastVisible: Int? = null
+    @Volatile var atBottom: Boolean? = null
+    var measured by mutableStateOf(false)
     fun event(name: String, vararg args: Any?) = dispatch(name, args, null)
     fun request(name: String, args: Array<out Any?>, answer: (Any?) -> Unit) = dispatch(name, args, answer)
     fun change(key: String, value: Any?) {
@@ -398,15 +410,16 @@ internal class MiniRuntime(private val context: Context, private val pkg: MiniPa
         bind("get") { a ->
             val node = a.arg1().node()
             val key = a.checkjstring(2)
-            val actual = when (key) {
-                "width" -> "_measuredWidth"
-                "height" -> "_measuredHeight"
-                "first_visible" -> "_firstVisible"
-                "last_visible" -> "_lastVisible"
-                "at_bottom" -> "_atBottom"
-                else -> key
-            }
-            lua(node.props[actual])
+            lua(when (key) {
+                "width" -> node.measuredWidth
+                "height" -> node.measuredHeight
+                "scroll_x" -> node.scrollX
+                "scroll_y" -> node.scrollY
+                "first_visible" -> node.firstVisible
+                "last_visible" -> node.lastVisible
+                "at_bottom" -> node.atBottom
+                else -> node.props[key]
+            })
         }
         bind("method") { a ->
             val node = a.arg1().node()

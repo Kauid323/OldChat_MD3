@@ -47,11 +47,11 @@ internal fun miniWidgetMethod(
     onEnd: (() -> Unit)? = null
 ): Any? {
     when (method) {
-        "size", "dimensions" -> return listOf(node.props["_measuredWidth"] ?: 0f, node.props["_measuredHeight"] ?: 0f)
-        "position" -> return listOf(node.props["_screenX"] ?: 0f, node.props["_screenY"] ?: 0f)
-        "first_visible" -> return node.props["_firstVisible"] ?: 0
-        "last_visible" -> return node.props["_lastVisible"] ?: 0
-        "at_bottom" -> return node.props["_atBottom"] ?: true
+        "size", "dimensions" -> return listOf(node.measuredWidth ?: 0f, node.measuredHeight ?: 0f)
+        "position" -> return listOf(node.screenX ?: 0f, node.screenY ?: 0f)
+        "first_visible" -> return node.firstVisible ?: 0
+        "last_visible" -> return node.lastVisible ?: 0
+        "at_bottom" -> return node.atBottom ?: true
         "set_lyrics" -> {
             require(node.kind == "lyrics") { "需要歌词控件" }
             val source = args.firstOrNull()
