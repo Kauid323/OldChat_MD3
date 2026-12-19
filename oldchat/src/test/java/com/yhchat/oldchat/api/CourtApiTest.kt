@@ -43,6 +43,44 @@ class CourtApiTest {
         assertThrows(IllegalStateException::class.java) { parseCaseDetail(response(), 8L) }
     }
 
+    @Test fun detailParsesActionsEvidenceAndTargetStats() {
+        val data = JSONObject("""{
+            "case":{"id":9,"status":"open","blind":false,"total_vote_count":4,"ban_vote_count":3,"keep_vote_count":1,
+                    "reporter_id":11,"reporter_name":"甲","reporter_avatar":"ocmedia://pub/1/orig",
+                    "defendant_id":22,"defendant_name":"乙","temp_ban_applied":true,
+                    "report_reason":"原告陈述","defense_reason":"被告申辩",
+                    "report_evidence":[101,102],"defense_evidence":[201],
+                    "my_vote":"ban","my_vote_reason":"证据充分",
+                    "chat_evidence":[{"chat_title":"测试群","chat_type":2,"sender_name":"丙",
+                        "type":2,"body":"[图片]","media_id":301,"created_at":1700000000}]},
+            "votes":[{"voter_name":"丁","vote":"keep","reason":"证据不足","created_at":1700000001}],
+            "final_votes":[],"discussions":[{"user_name":"戊","body":"请大家理性判断","created_at":1700000002}],
+            "target_stats":{"reputation_score":96,"ban_count":1,"warn_count":2,"mute_count":3,
+                "reported_count":4,"confirmed_report_count":1},
+            "can_vote":true,"cannot_vote_reason":"","can_statement":true,"is_defendant":false,
+            "can_withdraw":true,"can_finalize":false,"is_single_finalizer":false,
+            "awaiting_super_admin":false,"conflict_summary":"","cannot_finalize_reason":"需满10人公审"
+        }""")
+        val detail = parseCaseDetail(data, 9L)
+        assertEquals(11L, detail.case.reporterId)
+        assertEquals(22L, detail.case.defendantId)
+        assertTrue(detail.case.tempBanApplied)
+        assertEquals(listOf(101L, 102L), detail.case.reportEvidence)
+        assertEquals(listOf(201L), detail.case.defenseEvidence)
+        assertEquals(1, detail.case.chatEvidenceRows.size)
+        assertEquals(1700000000000L, detail.case.chatEvidenceRows.single().createdAt)
+        assertEquals("测试群", detail.case.chatEvidenceRows.single().chatTitle)
+        assertEquals(96, detail.targetStats?.reputationScore)
+        assertTrue(detail.canVote)
+        assertTrue(detail.canStatement)
+        assertTrue(detail.canWithdraw)
+        assertEquals("需满10人公审", detail.cannotFinalizeReason)
+        assertEquals("ban", detail.case.myVote)
+        assertEquals("证据充分", detail.case.myVoteReason)
+        assertEquals(1700000001000L, detail.votes.single().createdAt)
+        assertEquals(1700000002000L, detail.discussions.single().createdAt)
+    }
+
     @Test fun offsetCountsRawRowsEvenWhenSomeCasesAreRepeatedOrInvalid() {
         val rows = JSONArray()
         repeat(18) { rows.put(JSONObject().put("id", it + 1)) }

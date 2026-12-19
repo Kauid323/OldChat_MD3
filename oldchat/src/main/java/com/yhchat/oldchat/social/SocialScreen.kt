@@ -28,11 +28,13 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Flag
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.yhchat.oldchat.destination
 import com.yhchat.oldchat.PublishMomentActivity
 import com.yhchat.oldchat.RecommendFriendActivity
+import com.yhchat.oldchat.startReport
 import com.yhchat.oldchat.MomentNotificationsActivity
 import com.yhchat.oldchat.notifications.NotificationBell
 import androidx.compose.material3.*
@@ -55,7 +57,8 @@ internal val audiences = listOf("公开", "仅好友", "仅自己")
 
 @Composable
 internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long) -> Unit,
-                       onImage: (Int) -> Unit, onLike: () -> Unit, onComment: (Int) -> Unit, onDelete: () -> Unit) {
+                       onImage: (Int) -> Unit, onLike: () -> Unit, onComment: (Int) -> Unit, onDelete: () -> Unit,
+                       onReport: (() -> Unit)? = null) {
     val time = remember(post.timeMs) {
         if (post.timeMs <= 0) "" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(post.timeMs))
     }
@@ -74,6 +77,13 @@ internal fun MomentCard(post: Moment, self: Long, busy: Boolean, showUser: (Long
                     }
                 }
                 if (post.authorId == self) TextButton(onClick = onDelete, enabled = !busy) { Text("删除") }
+                else if (onReport != null) {
+                    TextButton(onClick = onReport, enabled = !busy) {
+                        Icon(Icons.Default.Flag, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("举报")
+                    }
+                }
             }
             if (post.body.isNotBlank()) Text(post.body, style = MaterialTheme.typography.bodyLarge)
             post.images.chunked(3).forEachIndexed { row, images ->
@@ -177,6 +187,13 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
                             context.startActivity(context.destination<RecommendFriendActivity>(account)
                                 .putExtra("peer", profile.id).putExtra("name", profile.name).putExtra("code", profile.code))
                         })
+                        if (!mine) {
+                            DropdownMenuItem(text = { Text("举报用户") }, leadingIcon = { Icon(Icons.Default.Flag, null) }, onClick = {
+                                expanded = false
+                                context.startReport(account, "user", profile.id, 0L, profile.name,
+                                    "用户 ${profile.code.ifBlank { profile.id.toString() }}")
+                            })
+                        }
                     }
                 }
             })
@@ -232,7 +249,11 @@ fun OldSocialScreen(account: String, target: Long?, onBack: (() -> Unit)?,
                     MomentCard(post, self, state.busy, showUser,
                         onImage = { preview = post.images to it }, onLike = { model.like(post) },
                         onComment = { index -> model.clearError(); replyIndex = index; commentId = post.id },
-                        onDelete = { model.clearError(); deleting = post.id })
+                        onDelete = { model.clearError(); deleting = post.id },
+                        onReport = if (post.authorId != self) { {
+                            context.startReport(account, "moment", post.id, 0L, post.name,
+                                listOf(post.body.take(80), "作者 UID #${post.authorId}").filter(String::isNotBlank).joinToString(" · "))
+                        } } else null)
                 }
             }
             if (state.more) item {

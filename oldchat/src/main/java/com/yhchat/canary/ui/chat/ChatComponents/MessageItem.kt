@@ -265,6 +265,7 @@ fun MessageItem(
             { onRecall(message.msgId) }
         } else null,
         onPlusOne = if (canRepeatText) ({ onPlusOne(message) }) else null,
+        onMultiSelect = onMultiSelect,
         onExternalShare = if (basicActionsOnly && message.contentType != 1) null else externalShareMessage
     )
     val openMessageActions: () -> Unit = {
@@ -576,6 +577,7 @@ fun MessageItem(
                     onForward = if (message.msgDeleteTime == null) ({ onForward(message) }) else null,
                     onRecall = { onRecall(message.msgId) },
                     onPlusOne = if (canRepeatText) ({ onPlusOne(message) }) else null,
+                    onMultiSelect = onMultiSelect,
                     onExternalShare = if (basicActionsOnly && message.contentType != 1) null else externalShareMessage
                 )
             }

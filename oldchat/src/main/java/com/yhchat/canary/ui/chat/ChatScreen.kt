@@ -3,6 +3,7 @@ package com.yhchat.canary.ui.chat
 import android.content.Context
 import com.yhchat.canary.messaging.attachmentPreview
 import com.yhchat.oldchat.EmojiStoreActivity
+import com.yhchat.oldchat.startReport
 import com.yhchat.oldchat.destination
 import android.content.Intent
 import android.graphics.Bitmap
@@ -313,6 +314,60 @@ fun ChatScreen(
 
     var inputText by rememberSaveable(chatId) { mutableStateOf("") }
     var inputFocused by remember(chatId) { mutableStateOf(false) }
+    var multiSelectMode by remember(chatId) { mutableStateOf(false) }
+    var selectedMessageIds by remember(chatId) { mutableStateOf(setOf<String>()) }
+    var pendingSelectionReport by remember(chatId) { mutableStateOf<SelectionReport?>(null) }
+    fun exitMultiSelect() {
+        multiSelectMode = false
+        selectedMessageIds = emptySet()
+        pendingSelectionReport = null
+    }
+    fun openReportForSelection() {
+        val selected = messages.filter { msg ->
+            msg.msgId in selectedMessageIds && msg.msgDeleteTime == null && msg.content.systemNotice == null
+        }.mapNotNull { msg ->
+            val seq = msg.msgSeq ?: msg.msgId.substringAfterLast(':').toLongOrNull()
+            if (seq != null && seq > 0L) msg to seq else null
+        }
+        if (selected.isEmpty()) {
+            Toast.makeText(context, "所选消息尚未同步到服务器，暂无法举报", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val recent = selected.sortedByDescending { it.second }.take(20).sortedBy { it.second }
+        if (selected.size > 20) {
+            Toast.makeText(context, "最多选择 20 条聊天消息作为证据，已保留最近 20 条", Toast.LENGTH_SHORT).show()
+        }
+        val chatNumeric = chatId.substringAfterLast(':').toLongOrNull() ?: 0L
+        if (chatNumeric <= 0L) {
+            Toast.makeText(context, "当前会话无法举报", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val targets = recent.filter { it.first.direction != "right" }
+        if (targets.isEmpty()) {
+            Toast.makeText(context, "请至少勾选一条对方发送的消息作为被举报目标", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val seqs = recent.map { it.second }
+        val previews = recent.map { (msg, _) ->
+            val text = msg.attachmentPreview().replace('\n', ' ').trim()
+            "${msg.sender.name}：${if (text.length > 40) text.take(40) + "…" else text.ifBlank { "[消息]" }}"
+        }
+        val speakers = targets.groupBy { it.first.sender.chatId }.map { (senderKey, rows) ->
+            val first = rows.first().first
+            val uid = senderKey.removePrefix("oldchat:").toLongOrNull() ?: 0L
+            ReportSpeaker(uid, first.sender.name.ifBlank { "UID $uid" }, rows.map { it.second })
+        }
+        val summary = "已选择 ${seqs.size} 条聊天消息作为证据（含图片、文件、聊天卡片等，将由服务端抓取防篡改快照）"
+        if (speakers.size == 1) {
+            val speaker = speakers.first()
+            context.startReport(
+                userId, "message", speaker.seqs.first(), chatNumeric, speaker.name, summary, seqs, previews
+            )
+            exitMultiSelect()
+        } else {
+            pendingSelectionReport = SelectionReport(chatNumeric, speakers, seqs, previews, summary)
+        }
+    }
     val listState = rememberLazyListState()
     val latestRows by androidx.compose.runtime.rememberUpdatedState(reversedMessages)
     var lastAutoAppendWindowKey by remember(chatId, chatType) { mutableStateOf<String?>(null) }
@@ -358,6 +413,7 @@ fun ChatScreen(
 
     // 读取内容设置：是否允许发送空文本消息
     val isSendTextAllowEmptySetting = context.getSharedPreferences("send_text_settings", Context.MODE_PRIVATE).getBoolean("send_text_allow_empty", false)
+    BackHandler(enabled = multiSelectMode) { exitMultiSelect() }
 
     // 初始化聊天
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -806,7 +862,16 @@ fun ChatScreen(
                                 shouldStickToBottom &&
                                 messageItemKeys[index] in insertingMessageKeys,
                             isHighlighted = message.msgId == highlightedMessageId,
-                            enableContextMenu = enableChatContextMenu,
+                            isMultiSelectMode = multiSelectMode,
+                            isSelected = message.msgId in selectedMessageIds,
+                            onSelectionToggle = { id ->
+                                selectedMessageIds = if (id in selectedMessageIds) selectedMessageIds - id else selectedMessageIds + id
+                            },
+                            onMultiSelect = {
+                                multiSelectMode = true
+                                selectedMessageIds = setOf(message.msgId)
+                            },
+                            enableContextMenu = enableChatContextMenu && !multiSelectMode,
                             basicActionsOnly = useProvider,
                             // The reused message UI uses 100 for owners and 2 for admins.
                             memberPermission = if (chatType == 2) when (uiState.groupRoles[message.sender.chatId]) {
@@ -1225,7 +1290,26 @@ fun ChatScreen(
                 .onSizeChanged { topOverlayHeightPx = it.height }
                 .zIndex(3f)
         ) {
-            ChatTopScrim(
+            if (multiSelectMode) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().zIndex(5f),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tonalElevation = 3.dp
+                ) {
+                    Row(
+                        Modifier.statusBarsPadding().fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton({ exitMultiSelect() }) { Icon(Icons.Default.Close, "退出多选") }
+                        Text("已选择 ${selectedMessageIds.size} 条", Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = { openReportForSelection() }, enabled = selectedMessageIds.isNotEmpty()) {
+                            Text("举报")
+                        }
+                    }
+                }
+            } else ChatTopScrim(
                 hasWallpaper, wallpaperDarkText,
                 modifier = if (topBlurEnabled && !hideTopAppBar) Modifier.hazeEffect(inputBackdropState) {
                     backgroundColor = chatBackdropColor
@@ -1361,6 +1445,34 @@ fun ChatScreen(
             }
         )
     }
+    pendingSelectionReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = { pendingSelectionReport = null },
+            title = { Text("选择要举报的发言人") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(report.speakers, key = { it.userId.toString() + it.name }) { speaker ->
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                pendingSelectionReport = null
+                                context.startReport(
+                                    userId, "message", speaker.seqs.first(), report.chatId,
+                                    speaker.name, report.summary, report.seqs, report.previews
+                                )
+                                exitMultiSelect()
+                            }
+                        ) {
+                            Text("举报 ${speaker.name}", modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton({ pendingSelectionReport = null }) { Text("取消") }
+            }
+        )
+    }
     } // LocalChatWallpaperColors
     } // MaterialTheme: includes chat dialogs and sheets
 }
@@ -1382,3 +1494,13 @@ private fun buildChatImageGallery(messages: List<ChatMessage>): List<String> {
         .distinct()
         .toList()
 }
+
+private data class ReportSpeaker(val userId: Long, val name: String, val seqs: List<Long>)
+
+private data class SelectionReport(
+    val chatId: Long,
+    val speakers: List<ReportSpeaker>,
+    val seqs: List<Long>,
+    val previews: List<String>,
+    val summary: String
+)

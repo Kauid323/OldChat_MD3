@@ -1,14 +1,17 @@
 package com.yhchat.oldchat.api
 
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
 
 /** Owned by the signed-in home, so a change of account also drops the case lists. */
-internal class CourtStore(private val access: OldAccess) {
+internal class CourtStore(internal val access: OldAccess) {
     val lists = CaseFilter.entries.associateWith { CaseList(it, access) }
     private val details = LinkedHashMap<Long, CaseDetail>()
+    private var categories: List<ReportCategory>? = null
 
     suspend fun detail(id: Long, refresh: Boolean): CaseDetail {
         if (refresh) details.remove(id) else details[id]?.let { return it }
@@ -29,6 +32,43 @@ internal class CourtStore(private val access: OldAccess) {
         details.clear()
         lists.getValue(filter).load(0)
     }
+
+    suspend fun reportCategories(): List<ReportCategory> {
+        categories?.let { return it }
+        val loaded = access.reportCategories()
+        categories = loaded
+        return loaded
+    }
+
+    suspend fun uploadEvidence(uris: List<Uri>, onProgress: (Int, Int) -> Unit): List<Long> {
+        val result = ArrayList<Long>(uris.size)
+        uris.forEachIndexed { index, uri ->
+            onProgress(index + 1, uris.size)
+            val id = access.upload(uri).toLongOrNull()?.takeIf { it > 0L }
+                ?: error("截图上传失败")
+            result += id
+        }
+        return result
+    }
+
+    suspend fun submitReport(
+        targetType: String, targetId: Long, chatId: Long, category: String, reason: String,
+        screenshotIds: List<Long>, submitToCourt: Boolean, messageSeqs: List<Long> = emptyList()
+    ): JSONObject = access.submitReport(targetType, targetId, chatId, category, reason,
+        screenshotIds, submitToCourt, messageSeqs)
+
+    suspend fun vote(caseId: Long, vote: String, reason: String): JSONObject =
+        access.courtVote(caseId, vote, reason)
+
+    suspend fun statement(caseId: Long, reason: String): JSONObject =
+        access.courtStatement(caseId, reason)
+
+    suspend fun withdraw(caseId: Long): JSONObject = access.courtWithdraw(caseId)
+
+    suspend fun discuss(caseId: Long, body: String): JSONObject = access.courtDiscuss(caseId, body)
+
+    suspend fun finalizeCase(caseId: Long, verdict: String, banHours: Int, note: String): JSONObject =
+        access.courtFinalize(caseId, verdict, banHours, note)
 }
 
 internal class CaseList(private val filter: CaseFilter, private val access: OldAccess) {
@@ -51,7 +91,10 @@ internal class CaseList(private val filter: CaseFilter, private val access: OldA
             else -> listOf(updated) + current.rows
         }
         val delta = rows.size - current.rows.size
-        page = CasePage(rows, current.nextOffset?.let { (it + delta).coerceAtLeast(0) })
+        page = current.copy(
+            rows = rows,
+            nextOffset = current.nextOffset?.let { (it + delta).coerceAtLeast(0) }
+        )
     }
 
     suspend fun load(offset: Int) {
@@ -61,9 +104,16 @@ internal class CaseList(private val filter: CaseFilter, private val access: OldA
         try {
             val incoming = access.courtCases(filter, offset)
             page = if (offset == 0) incoming else {
-                val current = page?.rows.orEmpty()
-                val combined = (current + incoming.rows).distinctBy { it.id }
-                CasePage(combined, incoming.nextOffset.takeIf { combined.size > current.size })
+                val current = page
+                val previousRows = current?.rows.orEmpty()
+                val combined = (previousRows + incoming.rows).distinctBy { it.id }
+                CasePage(
+                    rows = combined,
+                    nextOffset = incoming.nextOffset.takeIf { combined.size > previousRows.size },
+                    myReputation = incoming.myReputation,
+                    canVote = incoming.canVote,
+                    lockThreshold = incoming.lockThreshold
+                )
             }
         } catch (e: CancellationException) {
             throw e

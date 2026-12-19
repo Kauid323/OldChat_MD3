@@ -71,8 +71,69 @@ class PublishMomentActivity : AccountActivity() {
 class CourtActivity : AccountActivity() {
     @Composable override fun Content(owner: String) {
         val store = remember(owner) { CourtStore(provider.access(owner)) }
-        Box(Modifier.safeDrawingPadding()) { CourtScreen(store) { finish() } }
+        Box(Modifier.safeDrawingPadding()) {
+            CourtScreen(
+                store = store,
+                onBack = { finish() },
+                onProfile = { id ->
+                    if (id > 0L) startActivity(destination<UserDetailActivity>(owner).putExtra("peer", id))
+                },
+                onOpenReport = { targetType, targetId, chatId, title, summary, seqs, lines ->
+                    startReport(owner, targetType, targetId, chatId, title, summary, seqs, lines)
+                }
+            )
+        }
     }
+}
+
+@AndroidEntryPoint
+class ReportActivity : AccountActivity() {
+    @Composable override fun Content(owner: String) {
+        val store = remember(owner) { CourtStore(provider.access(owner)) }
+        val targetType = intent.getStringExtra("targetType") ?: "user"
+        val targetId = intent.getLongExtra("targetId", 0L)
+        val chatId = intent.getLongExtra("chatId", 0L)
+        val title = intent.getStringExtra("targetTitle").orEmpty()
+        val summary = intent.getStringExtra("targetSummary").orEmpty()
+        val seqs = intent.getLongArrayExtra("messageSeqs")?.toList().orEmpty()
+        val lines = intent.getStringArrayListExtra("previewLines")?.toList().orEmpty()
+        Box(Modifier.safeDrawingPadding()) {
+            ReportScreen(
+                store = store,
+                targetType = targetType,
+                targetId = targetId,
+                chatId = chatId,
+                targetTitle = title,
+                targetSummary = summary,
+                messageSeqs = seqs,
+                previewLines = lines,
+                onBack = { finish() },
+                onDone = { finish() }
+            )
+        }
+    }
+}
+
+internal fun Context.startReport(
+    owner: String,
+    targetType: String,
+    targetId: Long,
+    chatId: Long = 0L,
+    targetTitle: String = "",
+    targetSummary: String = "",
+    messageSeqs: List<Long> = emptyList(),
+    previewLines: List<String> = emptyList()
+) {
+    startActivity(Intent(this, ReportActivity::class.java).apply {
+        putExtra("owner", owner)
+        putExtra("targetType", targetType)
+        putExtra("targetId", targetId)
+        putExtra("chatId", chatId)
+        putExtra("targetTitle", targetTitle)
+        putExtra("targetSummary", targetSummary)
+        if (messageSeqs.isNotEmpty()) putExtra("messageSeqs", messageSeqs.toLongArray())
+        if (previewLines.isNotEmpty()) putStringArrayListExtra("previewLines", ArrayList(previewLines))
+    })
 }
 
 @AndroidEntryPoint

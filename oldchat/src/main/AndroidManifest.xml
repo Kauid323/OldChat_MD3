@@ -36,6 +36,7 @@
         <activity android:name="com.yhchat.oldchat.UserDetailActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.PublishMomentActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.CourtActivity" android:exported="false" />
+        <activity android:name="com.yhchat.oldchat.ReportActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.RecommendFriendActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.GroupFilesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.yhchat.oldchat.SettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
