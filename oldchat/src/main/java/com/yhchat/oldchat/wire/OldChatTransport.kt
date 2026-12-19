@@ -81,12 +81,28 @@ internal fun decodeResult(id: Long, response: JSONObject): JSONObject {
         if (result.optLong("id") != id) continue
         if (result.getBoolean("ok")) return result.optJSONObject("r") ?: JSONObject()
         val code = result.optString("err", "RPC_ERROR")
-        val message = when (code) {
-            "INVALID_CREDENTIALS" -> "旧聊账号或密码错误"
-            "UNAUTHORIZED" -> "旧聊登录已失效，请重新登录"
-            "GROUP_MUTED" -> "群聊已开启全员禁言"
-            "NOT_FRIEND" -> "请先添加对方为好友"
-            "ACCOUNT_BANNED" -> "旧聊账号已被封禁"
+        val message = when {
+            code.startsWith("FLOOD_WAIT_") -> "操作过于频繁，${code.removePrefix("FLOOD_WAIT_")} 秒后再试"
+            code == "INVALID_CREDENTIALS" -> "旧聊账号或密码错误"
+            code == "UNAUTHORIZED" -> "旧聊登录已失效，请重新登录"
+            code == "GROUP_MUTED" -> "群聊已开启全员禁言"
+            code == "NOT_FRIEND" -> "请先添加对方为好友"
+            code == "ACCOUNT_BANNED" -> "旧聊账号已被封禁"
+            code == "USER_EXISTS" -> "该用户名已被注册"
+            code == "INVALID_USERNAME" -> "用户名需为 2~32 位且不能包含空格"
+            code == "INVALID_PASSWORD" -> "密码长度需为 6~128 位"
+            code == "INVALID_NICKNAME" -> "昵称不能为空"
+            code == "USER_NOT_FOUND" -> "未找到该用户"
+            code == "EMAIL_EXISTS" -> "该邮箱已被注册或绑定"
+            code == "EMAIL_NOT_FOUND" -> "该邮箱尚未绑定任何账号"
+            code == "INVALID_EMAIL" -> "请输入有效的邮箱地址"
+            code == "EMAIL_DOMAIN_NOT_ALLOWED" -> "仅支持 QQ / Gmail 邮箱"
+            code == "EMAIL_NOT_BOUND" -> "当前账号尚未绑定邮箱，请先绑定邮箱"
+            code == "INVALID_EMAIL_CODE" -> "邮箱验证码无效或已过期"
+            code == "EMAIL_REQUIRED" -> "注册需要填写邮箱"
+            code == "CODE_TOO_FREQUENT" -> "验证码发送过于频繁，请稍后再试"
+            code == "EMAIL_SEND_FAILED" -> "验证码发送失败，请稍后重试"
+            code == "EMAIL_NOT_CONFIGURED" -> "服务器暂未开放邮箱功能"
             else -> result.optString("msg").ifBlank { "旧聊请求失败（$code）" }
         }
         throw RpcException(code, message)

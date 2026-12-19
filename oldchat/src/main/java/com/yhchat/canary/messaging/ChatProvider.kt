@@ -42,6 +42,12 @@ interface ChatProvider {
     fun owns(id: String): Boolean
     suspend fun restore()
     suspend fun login(identifier: String, password: String)
+    suspend fun register(identifier: String, password: String, nickname: String, email: String, emailCode: String) {
+        throw UnsupportedOperationException("当前客户端不支持注册旧聊账号")
+    }
+    suspend fun sendEmailCode(email: String, purpose: String = "register") {
+        throw UnsupportedOperationException("当前客户端不支持邮箱验证码")
+    }
     suspend fun logout()
     suspend fun profile(user: String, target: Long): SocialProfile
     suspend fun editProfile(user: String, name: String?, bio: String?, avatar: Uri?)

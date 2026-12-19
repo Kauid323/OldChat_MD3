@@ -536,6 +536,20 @@ internal class OldChatProvider(
         }
     }
 
+    override suspend fun register(identifier: String, password: String, nickname: String,
+                                  email: String, emailCode: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val result = OldChatApi(transport).register(identifier, password, nickname, email, emailCode,
+                Build.MODEL, "Android ${Build.VERSION.RELEASE}")
+            store.save(result)
+            publish(result)
+        }
+    }
+
+    override suspend fun sendEmailCode(email: String, purpose: String) = withContext(Dispatchers.IO) {
+        OldChatApi(transport).sendEmailCode(email, purpose)
+    }
+
     override suspend fun logout() = withContext(Dispatchers.IO) {
         val previous = lock.withLock {
             val old = session

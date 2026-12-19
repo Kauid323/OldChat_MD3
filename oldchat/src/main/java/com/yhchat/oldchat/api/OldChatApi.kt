@@ -107,11 +107,29 @@ class OldChatApi(internal val rpc: Rpc) {
         val result = rpc.call("auth.login", JSONObject().put("username", identifier.trim())
             .put("password", password).put("model", model).put("os_version", os)
             .put("client_version", "1.0.0-ocnext"), null)
+        return session(result, identifier, "登录", "BAD_LOGIN")
+    }
+
+    fun register(identifier: String, password: String, nickname: String, email: String, emailCode: String,
+                 model: String, os: String): Session {
+        val params = JSONObject().put("username", identifier.trim()).put("password", password)
+        if (nickname.isNotBlank()) params.put("nickname", nickname.trim())
+        if (email.isNotBlank()) params.put("email", email.trim())
+        if (emailCode.isNotBlank()) params.put("email_code", emailCode.trim())
+        params.put("model", model).put("os_version", os).put("client_version", "1.0.0-ocnext")
+        return session(rpc.call("auth.register", params, null), identifier, "注册", "BAD_REGISTER")
+    }
+
+    fun sendEmailCode(email: String, purpose: String) {
+        rpc.call("auth.sendEmailCode", JSONObject().put("email", email.trim()).put("purpose", purpose), null)
+    }
+
+    private fun session(result: JSONObject, fallback: String, action: String, code: String): Session {
         val token = result.text("token").ifBlank { result.text("access_token") }
         val user = result.optJSONObject("user") ?: result
         val id = user.optLong("user_id", user.optLong("uid"))
-        if (token.isBlank() || id <= 0) throw RpcException("BAD_LOGIN", "旧聊登录响应缺少账号或凭据")
-        return Session(token, id, user.name().ifBlank { identifier.trim() })
+        if (token.isBlank() || id <= 0) throw RpcException(code, "旧聊${action}响应缺少账号或凭据")
+        return Session(token, id, user.name().ifBlank { fallback.trim() })
     }
 
     fun avatars(session: Session, values: List<String>) = session.links.avatars(rpc, session, values)

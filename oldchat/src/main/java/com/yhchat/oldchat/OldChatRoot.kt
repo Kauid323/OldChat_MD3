@@ -27,7 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import android.widget.Toast
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -42,6 +48,7 @@ import com.yhchat.oldchat.home.*
 import com.yhchat.oldchat.social.OldSocialScreen
 import com.yhchat.oldchat.notifications.NotificationBell
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -66,32 +73,159 @@ fun OldChatRoot(provider: ChatProvider) {
 @Composable
 private fun Login(provider: ChatProvider) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var register by rememberSaveable { mutableStateOf(false) }
     var id by rememberSaveable { mutableStateOf("") }
+    var nickname by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var emailCode by rememberSaveable { mutableStateOf("") }
+    var agreed by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    val enabled = !busy && id.isNotBlank() && password.isNotBlank()
+    var sendingCode by remember { mutableStateOf(false) }
+    var cooldown by remember { mutableIntStateOf(0) }
+    var legal by remember { mutableStateOf<LegalDocument?>(null) }
+
+    // 与旧聊一致：验证码 120 秒内不可重复发送。
+    LaunchedEffect(cooldown) {
+        if (cooldown > 0) {
+            delay(1_000)
+            cooldown -= 1
+        }
+    }
+
+    fun validEmail(address: String): Boolean {
+        val at = address.indexOf('@')
+        return at > 0 && address.lastIndexOf('.') > at
+    }
+
+    fun sendCode() {
+        if (busy || sendingCode || cooldown > 0) return
+        val address = email.trim()
+        if (!validEmail(address)) {
+            error = "请输入有效的邮箱地址"
+            return
+        }
+        error = null
+        sendingCode = true
+        scope.launch {
+            try {
+                provider.sendEmailCode(address, "register")
+                cooldown = 120
+                Toast.makeText(context, "验证码已发送至 $address", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "验证码发送失败"
+            } finally {
+                sendingCode = false
+            }
+        }
+    }
+
     fun submit() {
-        if (!enabled || busy) return
+        if (busy) return
+        if (!agreed) {
+            error = "请先阅读并勾选同意《用户协议》和《隐私政策》"
+            return
+        }
+        val account = id.trim()
+        if (account.length < 2) {
+            error = if (register) "用户名至少 2 个字符" else "请输入账号"
+            return
+        }
+        if (password.length < if (register) 6 else 1) {
+            error = if (register) "密码至少 6 位" else "请输入密码"
+            return
+        }
+        if (register) {
+            if (password != confirm) {
+                error = "两次输入的密码不一致"
+                return
+            }
+            if (email.trim().indexOf('@') <= 0) {
+                error = "请输入邮箱"
+                return
+            }
+            if (emailCode.trim().length != 6) {
+                error = "请输入 6 位邮箱验证码"
+                return
+            }
+        }
         busy = true
         error = null
         scope.launch {
-            try { provider.login(id.trim(), password) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.message ?: "登录失败" }
-            finally { busy = false }
+            try {
+                if (register) {
+                    provider.register(account, password, nickname.trim(), email.trim(), emailCode.trim())
+                } else {
+                    provider.login(account, password)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: if (register) "注册失败" else "登录失败"
+            } finally {
+                busy = false
+            }
         }
     }
+
+    val linkStyles = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary))
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
-        Text("旧聊登录", style = MaterialTheme.typography.headlineLarge)
-        PasswordLoginFields(id, password, { id = it }, { password = it }, enabled, ::submit)
-        Button(::submit, Modifier.fillMaxWidth(), enabled = enabled) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp)) else Text("登录")
+        Text(if (register) "注册旧聊" else "旧聊登录", style = MaterialTheme.typography.headlineLarge)
+        if (register) {
+            RegisterLoginFields(
+                account = id, nickname = nickname, password = password, confirm = confirm,
+                email = email, emailCode = emailCode,
+                onAccountChange = { id = it }, onNicknameChange = { nickname = it },
+                onPasswordChange = { password = it }, onConfirmChange = { confirm = it },
+                onEmailChange = { email = it }, onEmailCodeChange = { emailCode = it },
+                sendingCode = sendingCode, cooldown = cooldown, onSendCode = ::sendCode,
+                canSubmit = !busy, onSubmit = ::submit
+            )
+        } else {
+            PasswordLoginFields(id, password, { id = it }, { password = it },
+                !busy && id.isNotBlank() && password.isNotBlank(), ::submit)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = agreed, onCheckedChange = {
+                agreed = it
+                if (it) error = null
+            }, enabled = !busy)
+            Text(
+                buildAnnotatedString {
+                    append("我已阅读并同意")
+                    addLink(LinkAnnotation.Clickable("terms", linkStyles) { legal = oldchatUserAgreement }) {
+                        append("《用户协议》")
+                    }
+                    append("和")
+                    addLink(LinkAnnotation.Clickable("privacy", linkStyles) { legal = oldchatPrivacyPolicy }) {
+                        append("《隐私政策》")
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Button(::submit, Modifier.fillMaxWidth(),
+            enabled = !busy && (register || (id.isNotBlank() && password.isNotBlank()))) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp)) else Text(if (register) "注册并登录" else "登录")
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        TextButton(onClick = {
+            register = !register
+            error = null
+        }, enabled = !busy) {
+            Text(if (register) "已有账号？返回登录" else "还没有账号？注册新账号")
+        }
     }
+    legal?.let { LegalDocumentDialog(it) { legal = null } }
 }
 
 @Composable
