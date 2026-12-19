@@ -200,13 +200,15 @@ private fun Login(provider: ChatProvider) {
             Text(
                 buildAnnotatedString {
                     append("我已阅读并同意")
-                    addLink(LinkAnnotation.Clickable("terms", linkStyles) { legal = oldchatUserAgreement }) {
-                        append("《用户协议》")
-                    }
+                    val termsStart = length
+                    val terms = LinkAnnotation.Clickable("terms", linkStyles) { legal = oldchatUserAgreement }
+                    append("《用户协议》")
+                    addLink(terms, termsStart, length)
                     append("和")
-                    addLink(LinkAnnotation.Clickable("privacy", linkStyles) { legal = oldchatPrivacyPolicy }) {
-                        append("《隐私政策》")
-                    }
+                    val privacyStart = length
+                    val privacy = LinkAnnotation.Clickable("privacy", linkStyles) { legal = oldchatPrivacyPolicy }
+                    append("《隐私政策》")
+                    addLink(privacy, privacyStart, length)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
