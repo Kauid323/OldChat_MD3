@@ -13,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,6 +51,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -105,7 +109,12 @@ fun ChatScreen(
     chatAvatarUrl: String? = null
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val useProvider = viewModel.usesProvider(chatId)
+    val autoShowKeyboardOnEnter by rememberBooleanPreference(
+        "chat_settings", "auto_show_keyboard_on_enter", false
+    )
     val cardSender = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) viewModel.refreshLatestMessages()
     }
@@ -396,6 +405,80 @@ fun ChatScreen(
     var pendingPreserveVisibleAnchor by remember { mutableStateOf<ListAnchorSnapshot?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
+    // 进入会话时的未读/@ 快照和右侧跳转按钮状态
+    val incomingMessages = remember(messages) {
+        messages.filter {
+            it.direction != "right" && it.msgDeleteTime == null && it.content.systemNotice == null
+        }
+    }
+    val loadedFirstUnreadId = remember(incomingMessages, uiState.unreadAtOpen) {
+        uiState.unreadAtOpen.takeIf { it > 0 }?.let { count ->
+            incomingMessages.getOrNull(incomingMessages.size - count)?.msgId
+        }
+    }
+    val mentionMessages = remember(messages) {
+        messages.filter {
+            it.mentionsMe && it.direction != "right" &&
+                it.msgDeleteTime == null && it.content.systemNotice == null
+        }
+    }
+    var unreadJumpHandled by remember(chatId, chatType) { mutableStateOf(false) }
+    var unreadJumpBusy by remember(chatId, chatType) { mutableStateOf(false) }
+    var mentionJumpBusy by remember(chatId, chatType) { mutableStateOf(false) }
+    var mentionInitialHandled by remember(chatId, chatType) { mutableStateOf(false) }
+    var handledMentionIds by remember(chatId, chatType) { mutableStateOf(setOf<String>()) }
+    val showUnreadJump = uiState.unreadAtOpen > 0 && !unreadJumpHandled
+    val showMentionJump = (!mentionInitialHandled && uiState.mentionAtOpen > 0) ||
+        mentionMessages.any { it.msgId !in handledMentionIds }
+
+    fun jumpToUnread() {
+        if (unreadJumpBusy || uiState.unreadAtOpen <= 0) return
+        val count = uiState.unreadAtOpen
+        unreadJumpBusy = true
+        coroutineScope.launch {
+            try {
+                val target = viewModel.findUnreadTarget(count)
+                if (target != null) {
+                    unreadJumpHandled = true
+                    viewModel.loadMessageByIdAndScroll(target.msgId, target.msgSeq)
+                } else {
+                    Toast.makeText(context, "未找到未读消息", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "定位未读失败", Toast.LENGTH_SHORT).show()
+            } finally {
+                unreadJumpBusy = false
+            }
+        }
+    }
+
+    fun jumpToMention() {
+        if (mentionJumpBusy) return
+        val excluded = handledMentionIds
+        mentionJumpBusy = true
+        coroutineScope.launch {
+            try {
+                val target = viewModel.findMentionTarget(excluded)
+                if (target != null) {
+                    handledMentionIds = handledMentionIds + target.msgId
+                    mentionInitialHandled = true
+                    viewModel.loadMessageByIdAndScroll(target.msgId, target.msgSeq)
+                } else {
+                    mentionInitialHandled = true
+                    Toast.makeText(context, "未找到@我的消息", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "定位@消息失败", Toast.LENGTH_SHORT).show()
+            } finally {
+                mentionJumpBusy = false
+            }
+        }
+    }
+
     // 引用消息状态
     var quotedMessageId by remember(chatId, chatType) { mutableStateOf<String?>(null) }
     var quotedMessageText by remember(chatId, chatType) { mutableStateOf<String?>(null) }
@@ -451,6 +534,24 @@ fun ChatScreen(
             }
             } finally {
                 viewModel.setChatVisible(chatId, false)
+            }
+        }
+    }
+
+    // 进入聊天时的输入法行为：低版本 Android 可能因输入框获得首焦而自动弹出。
+    LaunchedEffect(chatId, chatType, autoShowKeyboardOnEnter) {
+        if (autoShowKeyboardOnEnter) {
+            delay(250)
+            shouldShowKeyboard = true
+            delay(100)
+            shouldShowKeyboard = false
+        } else {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            delay(120)
+            if (!inputFocused) {
+                focusManager.clearFocus()
+                keyboardController?.hide()
             }
         }
     }
@@ -662,6 +763,25 @@ fun ChatScreen(
             // Ignore temporary offsets from inserts when the list is not scrolling.
             if (scrolling || atBottom) shouldStickToBottom = atBottom
             showScrollToBottomButton = !atBottom
+        }
+    }
+
+    // 第一条未读或 @ 消息滚入屏幕后，不再显示对应的跳转按钮。
+    LaunchedEffect(listState, reversedMessages, loadedFirstUnreadId, mentionMessages) {
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                reversedMessages.getOrNull(item.index)?.msgId
+            }
+        }.collect { visibleIds ->
+            if (!unreadJumpHandled && loadedFirstUnreadId != null && loadedFirstUnreadId in visibleIds) {
+                unreadJumpHandled = true
+            }
+            val seenMentionIds = mentionMessages.asSequence().map { it.msgId }
+                .filter { it in visibleIds && it !in handledMentionIds }.toSet()
+            if (seenMentionIds.isNotEmpty()) {
+                handledMentionIds = handledMentionIds + seenMentionIds
+                mentionInitialHandled = true
+            }
         }
     }
 
@@ -1092,6 +1212,39 @@ fun ChatScreen(
                 }
             }
 
+            // 消息列表上层、贴右侧的未读和 @ 跳转药丸
+            if (showUnreadJump || showMentionJump) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(
+                            top = maxOf(topOverlayPadding, statusBarHeight) + 8.dp,
+                            end = 8.dp
+                        )
+                        .zIndex(2f),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showUnreadJump) {
+                        ChatJumpPill(
+                            text = if (unreadJumpBusy) "↑ 定位未读中…" else {
+                                val count = uiState.unreadAtOpen
+                                "↑ ${if (count > 99) "99+" else count.toString()} 条新消息"
+                            },
+                            onClick = ::jumpToUnread,
+                            enabled = !unreadJumpBusy
+                        )
+                    }
+                    if (showMentionJump) {
+                        ChatJumpPill(
+                            text = if (mentionJumpBusy) "@ 定位中…" else "@ 有人@我",
+                            onClick = ::jumpToMention,
+                            enabled = !mentionJumpBusy
+                        )
+                    }
+                }
+            }
+
             // "回到最新消息"浮动按钮
             androidx.compose.animation.AnimatedVisibility(
                 visible = showScrollToBottomButton,
@@ -1296,6 +1449,7 @@ fun ChatScreen(
                 },
                 focusRequester = inputFocusRequester,  // 传递焦点请求器
                 shouldShowKeyboard = shouldShowKeyboard,  // 传递键盘显示状态
+                showKeyboardOnFocus = autoShowKeyboardOnEnter,
                 chatId = chatId,
                 chatType = chatType.toLong(),
                 modifier = Modifier
@@ -1544,3 +1698,24 @@ private data class SelectionReport(
     val previews: List<String>,
     val summary: String
 )
+
+@Composable
+private fun ChatJumpPill(text: String, onClick: () -> Unit, enabled: Boolean) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.primary,
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1
+        )
+    }
+}

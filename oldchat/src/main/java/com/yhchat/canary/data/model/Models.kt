@@ -43,7 +43,9 @@ data class ChatMessage(
     // 添加会话信息字段，用于确定消息属于哪个会话
     val chatId: String? = null,
     val chatType: Int? = null,
-    val recvId: String? = null
+    val recvId: String? = null,
+    /** True when this incoming message mentions the signed-in account. */
+    val mentionsMe: Boolean = false
 )
 /**
  * 消息发送者

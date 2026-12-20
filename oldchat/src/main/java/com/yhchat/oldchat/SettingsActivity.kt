@@ -124,6 +124,8 @@ private fun SettingsHomeScreen(category: String?, provider: ChatProvider, onBack
             }
             if (category == "聊天与交互") item {
                 SettingsGroup(items = listOf(
+                    { Preference("chat_settings", "auto_show_keyboard_on_enter", Icons.Default.Keyboard,
+                        "进入聊天自动弹出输入法", "进入聊天界面时自动聚焦输入框并显示键盘；默认关闭", false) },
                     { Preference("chat_settings", "enable_chat_animations", Icons.Default.Animation, "聊天界面动画", "进入与退出聊天时播放过渡动画") },
                     { Preference("chat_settings", "enable_chat_context_menu", Icons.Default.Menu, "聊天消息下拉菜单", "长按消息时显示操作菜单") },
                     { Preference("chat_settings", "show_all_message_menu_items", Icons.Default.UnfoldMore, "展开所有菜单项", "直接显示更多消息操作", false) },

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -108,6 +109,7 @@ fun ChatInputBar(
     onClearQuote: (() -> Unit)? = null, // 清除引用
     focusRequester: FocusRequester? = null, // 焦点请求器
     shouldShowKeyboard: Boolean = false, // 是否应该显示键盘
+    showKeyboardOnFocus: Boolean = true, // 输入框获得焦点时是否自动显示键盘
     chatId: String? = null, // 聊天ID
     chatType: Long = 1L, // 聊天类型：1-用户，2-群聊，3-机器人
     innerBlurModifier: Modifier = Modifier,
@@ -427,6 +429,7 @@ fun ChatInputBar(
                         BasicTextField(
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
                             value = text,
+                            keyboardOptions = KeyboardOptions(showKeyboardOnFocus = showKeyboardOnFocus),
                             onValueChange = { newText: String ->
                                 onTextChange(newText)
                                 onDraftChange?.invoke(newText)

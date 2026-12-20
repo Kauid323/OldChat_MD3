@@ -693,6 +693,15 @@ internal class OldChatProvider(
         }
     }
 
+    override suspend fun chatOpenInfo(chat: String): ChatOpenInfo? = withContext(Dispatchers.IO) {
+        val current = session ?: return@withContext null
+        if (!validChat(current, chat)) return@withContext null
+        val id = chat.substringAfterLast(':').toLongOrNull() ?: return@withContext null
+        val row = current.cache.store.read("dialogs")?.rows("dialogs")
+            ?.firstOrNull { it.optLong("chat_id") == id } ?: return@withContext null
+        ChatOpenInfo(row.optInt("unread").coerceIn(0, 9999), row.optInt("mentions").coerceAtLeast(0))
+    }
+
     override suspend fun createGroup(user: String, name: String, isPublic: Boolean) = request(user) { account ->
         account.api.createGroup(account, name, isPublic)?.let { "$user:$it" }
     }

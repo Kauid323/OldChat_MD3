@@ -40,7 +40,9 @@ data class ChatUiState(
     val uploadProgress: Float? = null,
     val scrollToMsgId: String? = null,
     val groupRoles: Map<String, Int> = emptyMap(),
-    val groupMemberCount: Int = 0
+    val groupMemberCount: Int = 0,
+    val unreadAtOpen: Int = 0,
+    val mentionAtOpen: Int = 0
 )
 
 @HiltViewModel
@@ -129,7 +131,7 @@ class ChatViewModel @Inject constructor(
         ).flow
     }.cachedIn(viewModelScope)
 
-    fun initChat(chatId: String, chatType: Int, userId: String) {
+    suspend fun initChat(chatId: String, chatType: Int, userId: String) {
         if (current?.let { it.id == chatId && it.type == chatType && it.user == userId } == true) return
         cancelUpload()
         sendingText?.cancel()
@@ -149,6 +151,21 @@ class ChatViewModel @Inject constructor(
         current = chat
         pagingSource = null
         pagingChat.value = chat
+        val info = try {
+            provider.chatOpenInfo(chatId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (chat.active()) {
+            state.update {
+                it.copy(
+                    unreadAtOpen = info?.unread?.coerceAtLeast(0) ?: 0,
+                    mentionAtOpen = info?.mentions?.coerceAtLeast(0) ?: 0
+                )
+            }
+        }
     }
 
     fun refreshLatestMessages() {
@@ -430,6 +447,62 @@ class ChatViewModel @Inject constructor(
                 if (chat.active()) state.update { it.copy(error = e.message ?: "无法定位消息") }
             }
         }
+    }
+
+    private fun ChatMessage.isUnreadCandidate(chat: Chat): Boolean =
+        msgDeleteTime == null && content.systemNotice == null && sender.chatId != chat.user
+
+    /** Find the first unread incoming message, loading older history pages if needed. */
+    suspend fun findUnreadTarget(count: Int): ChatMessage? {
+        val chat = current?.takeIf { it.active() } ?: return null
+        if (count <= 0) return null
+        var remaining = count
+        val seen = mutableSetOf<String>()
+        fun consume(rows: List<ChatMessage>): ChatMessage? {
+            for (message in rows.sortedByDescending { it.msgSeq ?: it.sendTime }) {
+                if (message.msgId.isBlank() || !seen.add(message.msgId)) continue
+                if (!message.isUnreadCandidate(chat)) continue
+                remaining--
+                if (remaining == 0) return message
+            }
+            return null
+        }
+        consume(loaded.value + live)?.let { return it }
+        var before: String? = null
+        var pages = 0
+        while (remaining > 0 && pages < 50) {
+            if (!chat.active()) return null
+            val page = provider.history(chat.id, chat.type, before)
+            if (page.isEmpty()) break
+            consume(page)?.let { return it }
+            val next = page.lastOrNull()?.msgId ?: break
+            if (next == before) break
+            before = next
+            pages++
+        }
+        return null
+    }
+
+    /** Find an incoming @ message, skipping any mentions already handled by the UI. */
+    suspend fun findMentionTarget(excludeIds: Set<String>): ChatMessage? {
+        val chat = current?.takeIf { it.active() } ?: return null
+        fun ChatMessage.isCandidate() =
+            mentionsMe && msgId !in excludeIds && isUnreadCandidate(chat)
+        (loaded.value + live).sortedBy { it.msgSeq ?: it.sendTime }
+            .firstOrNull { it.isCandidate() }?.let { return it }
+        var before: String? = null
+        var pages = 0
+        while (pages < 50) {
+            if (!chat.active()) return null
+            val page = provider.history(chat.id, chat.type, before)
+            if (page.isEmpty()) break
+            page.filter { it.isCandidate() }.minByOrNull { it.msgSeq ?: it.sendTime }?.let { return it }
+            val next = page.lastOrNull()?.msgId ?: break
+            if (next == before) break
+            before = next
+            pages++
+        }
+        return null
     }
 
     // Only text supports quoting. Leave the pending quote in the composer for the next text.

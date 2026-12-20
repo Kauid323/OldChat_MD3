@@ -13,6 +13,9 @@ enum class AttachmentKind { IMAGE, VIDEO, VOICE, FILE }
 /** A login saved locally for quick switching; the token stays in the encrypted session store. */
 data class LocalAccount(val userId: Long, val name: String)
 
+/** Unread state captured before opening a chat; markRead clears the stored dialog counters. */
+data class ChatOpenInfo(val unread: Int = 0, val mentions: Int = 0)
+
 /** Safe for quotes and clipboard actions: never include temporary download URLs. */
 fun ChatMessage.attachmentPreview(): String = when (contentType) {
     2 -> "[图片]"
@@ -69,6 +72,8 @@ interface ChatProvider {
     suspend fun comment(user: String, id: Long, body: String, replyTo: Long?)
     suspend fun removeMoment(user: String, moment: Moment)
     suspend fun conversations(user: String): List<Conversation>
+    /** Local unread snapshot taken before the chat starts marking messages read. */
+    suspend fun chatOpenInfo(chat: String): ChatOpenInfo? = null
     suspend fun createGroup(user: String, name: String, isPublic: Boolean): String?
     suspend fun contacts(user: String): List<Contact>
     suspend fun resolveChat(user: String, contact: Contact): String

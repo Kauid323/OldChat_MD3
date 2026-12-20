@@ -43,5 +43,6 @@ internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avat
             }),
         direction = if (senderId == self) "right" else "left", sendTime = createdMs,
         msgDeleteTime = if (deleted) 0L else null, quoteMsgId = quote?.seq?.let { "$chat:$it" },
-        contentType = displayType, content = content.copy(quoteMsgText = preview, forward = forward))
+        contentType = displayType, content = content.copy(quoteMsgText = preview, forward = forward),
+        mentionsMe = mentionsMe)
 }

@@ -17,7 +17,8 @@ data class Dialog(
     val id: Long, val title: String, val group: Boolean = false, val avatar: String = "",
     val preview: String = "", val activityMs: Long = 0, val unread: Int = 0,
     val mentioned: Boolean = false, val pinned: Boolean = false, val muted: Boolean = false,
-    val memberCount: Int = 0, val folded: Boolean = false, val topSeq: Long = 0, val peer: Long = 0
+    val memberCount: Int = 0, val folded: Boolean = false, val topSeq: Long = 0, val peer: Long = 0,
+    val mentionCount: Int = 0
 )
 
 data class Friend(val id: Long, val name: String, val avatar: String, val chatId: Long,
@@ -59,7 +60,8 @@ data class Message(
     val createdMs: Long, val type: Int, val body: String, val deleted: Boolean,
     val quote: Quote? = null, val media: Media? = null,
     val title: String = "", val titleColor: String = "",
-    val forward: ForwardBundle? = null, val contactAvatarUrl: String = ""
+    val forward: ForwardBundle? = null, val contactAvatarUrl: String = "",
+    val mentionsMe: Boolean = false
 ) {
     val displayText: String get() = if (deleted) "[消息已撤回]" else when (type) {
         1, 6 -> forward?.let { "[聊天记录] ${it.title}" }
@@ -152,7 +154,8 @@ class OldChatApi(internal val rpc: Rpc) {
             row.avatarRef(), if (preview.trimStart().startsWith(FORWARD_PREFIX)) "[聊天记录]" else preview.quoteBody()?.text("text") ?: preview, row.optLong("activity_ms"),
             row.optInt("unread").coerceIn(0, 9999), row.optInt("mentions") > 0,
             row.optBoolean("pinned"), row.optBoolean("muted"), row.optInt("member_count"),
-            row.optBoolean("folded"), row.optLong("top_seq"), row.optLong("peer_user_id"))
+            row.optBoolean("folded"), row.optLong("top_seq"), row.optLong("peer_user_id"),
+            row.optInt("mentions").coerceAtLeast(0))
     }.distinctBy { it.id }.sortedWith(compareByDescending<Dialog> { it.pinned }.thenByDescending { it.activityMs })
 
     fun friends(session: Session): List<Friend> = rpc.call("friends.list", JSONObject(), session.token)
@@ -216,6 +219,13 @@ class OldChatApi(internal val rpc: Rpc) {
             val raw = if (deleted) "" else item.text("body")
             val envelope = raw.quoteBody()
             val text = envelope?.text("text") ?: raw
+            val ext = item.optJSONObject("ext")
+            val mentions = ext?.optJSONArray("mentions")
+            val mentionsMe = !deleted && sender != session.userId && (
+                item.optBoolean("mentions_me") || item.optBoolean("mention_all") ||
+                    ext?.optBoolean("mention_all") == true ||
+                    (mentions != null && (0 until mentions.length()).any { mentions.optLong(it) == session.userId })
+                )
             Message(seq, sender, name, user?.avatarRef().orEmpty(),
                 if (time in 1..9999999999L) time * 1000 else time, type,
                 text, deleted, envelope?.optJSONObject("quote")?.parseQuote(chatId),
@@ -223,7 +233,7 @@ class OldChatApi(internal val rpc: Rpc) {
                 members[sender]?.text("group_title").orEmpty().ifBlank { user?.text("title").orEmpty() }
                     .ifBlank { item.text("sender_title") }.ifBlank { item.text("from_title") },
                 user?.text("title_color").orEmpty().ifBlank { item.text("title_color") }.ifBlank { item.text("sender_title_color") },
-                parseForward(text))
+                parseForward(text), mentionsMe = mentionsMe)
         }.distinctBy { it.seq }.sortedByDescending { it.seq }
         session.links.retain(chatId, messages)
         return session.links.resolve(rpc, session, chatId, messages)
