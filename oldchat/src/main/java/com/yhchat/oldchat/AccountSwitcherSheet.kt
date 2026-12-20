@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -38,12 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.yhchat.canary.messaging.ChatProvider
 import com.yhchat.canary.messaging.LocalAccount
 import kotlinx.coroutines.CancellationException
@@ -55,6 +58,7 @@ internal fun AccountSwitcherSheet(provider: ChatProvider, onDismiss: () -> Unit)
     val scope = rememberCoroutineScope()
     val activeKey by provider.account.collectAsStateWithLifecycle()
     var accounts by remember { mutableStateOf<List<LocalAccount>?>(null) }
+    var avatars by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var switching by remember { mutableStateOf<Long?>(null) }
     var adding by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -68,6 +72,13 @@ internal fun AccountSwitcherSheet(provider: ChatProvider, onDismiss: () -> Unit)
         } catch (e: Exception) {
             failure = e.message ?: "读取本机账号失败"
             emptyList()
+        }
+        avatars = try {
+            provider.localAccountAvatars()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
         }
     }
 
@@ -100,6 +111,7 @@ internal fun AccountSwitcherSheet(provider: ChatProvider, onDismiss: () -> Unit)
                     list.forEach { account ->
                         AccountSwitchRow(
                             account = account,
+                            avatarUrl = avatars[account.userId].orEmpty(),
                             active = activeKey == "oldchat:${account.userId}",
                             switching = switching == account.userId,
                             enabled = !busy,
@@ -172,6 +184,7 @@ internal fun AccountSwitcherSheet(provider: ChatProvider, onDismiss: () -> Unit)
 @Composable
 private fun AccountSwitchRow(
     account: LocalAccount,
+    avatarUrl: String,
     active: Boolean,
     switching: Boolean,
     enabled: Boolean,
@@ -196,6 +209,14 @@ private fun AccountSwitchRow(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer
             )
+            if (avatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = avatarUrl,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

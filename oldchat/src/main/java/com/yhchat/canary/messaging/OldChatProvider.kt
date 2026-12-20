@@ -36,7 +36,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
@@ -552,6 +555,21 @@ internal class OldChatProvider(
 
     override suspend fun localAccounts(): List<LocalAccount> = withContext(Dispatchers.IO) {
         store.accounts()
+    }
+
+    override suspend fun localAccountAvatars(): Map<Long, String> = withContext(Dispatchers.IO) {
+        val saved = store.sessions()
+        if (saved.isEmpty()) return@withContext emptyMap()
+        val api = OldChatApi(transport)
+        coroutineScope {
+            saved.map { savedSession ->
+                async {
+                    savedSession.userId to runCatching {
+                        api.social.profile(savedSession, savedSession.userId).avatar
+                    }.getOrDefault("")
+                }
+            }.awaitAll().filter { it.second.isNotBlank() }.toMap()
+        }
     }
 
     override suspend fun switchAccount(userId: Long) = withContext(Dispatchers.IO) {

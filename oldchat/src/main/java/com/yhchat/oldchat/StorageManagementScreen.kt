@@ -64,7 +64,8 @@ internal fun StorageManagementScreen(access: OldAccess, onBack: () -> Unit, onFa
             finally { busy = false }
         }
     }
-    androidx.lifecycle.compose.LifecycleResumeEffect(access) { refresh(); onPauseOrDispose { } }
+    // 只在进入页面或切换账号时统计一次；切后台再回来保留已有结果，避免反复扫描缓存。
+    LaunchedEffect(access) { refresh() }
     BackHandler(conversations) { conversations = false; query = "" }
     Scaffold(modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,

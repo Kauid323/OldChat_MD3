@@ -89,6 +89,13 @@ internal class OldChatSessionStore(context: Context) {
         if (id <= 0) null else LocalAccount(id, row.optString("name"))
     }
 
+    /** Saved credentials for resolving account profile images without switching accounts. */
+    fun sessions(): List<Session> = rows(read() ?: return emptyList()).mapNotNull { row ->
+        val id = row.optLong("id")
+        val token = row.optString("token")
+        if (id <= 0 || token.isBlank()) null else Session(token, id, row.optString("name"))
+    }
+
     fun save(session: Session) {
         val data = read() ?: JSONObject()
         val accounts = JSONArray().put(row(session))

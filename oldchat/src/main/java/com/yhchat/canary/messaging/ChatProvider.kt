@@ -55,6 +55,8 @@ interface ChatProvider {
         throw UnsupportedOperationException("当前客户端不支持邮箱验证码")
     }
     suspend fun localAccounts(): List<LocalAccount> = emptyList()
+    /** Current avatar URLs for saved local accounts, keyed by user ID. */
+    suspend fun localAccountAvatars(): Map<Long, String> = emptyMap()
     suspend fun switchAccount(userId: Long) {
         throw UnsupportedOperationException("当前客户端不支持切换旧聊账号")
     }
