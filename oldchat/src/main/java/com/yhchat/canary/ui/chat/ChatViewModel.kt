@@ -469,8 +469,10 @@ class ChatViewModel @Inject constructor(
         }
         consume(loaded.value + live)?.let { return it }
         var before: String? = null
-        var pages = 0
-        while (remaining > 0 && pages < 50) {
+        // No page cap: a large unread count (thousands of messages in an inactive
+        // chat) must still be reachable. The loop itself terminates once history
+        // runs out (empty page) or stops advancing (repeated anchor).
+        while (remaining > 0) {
             if (!chat.active()) return null
             val page = provider.history(chat.id, chat.type, before)
             if (page.isEmpty()) break
@@ -478,7 +480,6 @@ class ChatViewModel @Inject constructor(
             val next = page.lastOrNull()?.msgId ?: break
             if (next == before) break
             before = next
-            pages++
         }
         return null
     }
@@ -491,8 +492,8 @@ class ChatViewModel @Inject constructor(
         (loaded.value + live).sortedBy { it.msgSeq ?: it.sendTime }
             .firstOrNull { it.isCandidate() }?.let { return it }
         var before: String? = null
-        var pages = 0
-        while (pages < 50) {
+        // No page cap, same reasoning as findUnreadTarget above.
+        while (true) {
             if (!chat.active()) return null
             val page = provider.history(chat.id, chat.type, before)
             if (page.isEmpty()) break
@@ -500,7 +501,6 @@ class ChatViewModel @Inject constructor(
             val next = page.lastOrNull()?.msgId ?: break
             if (next == before) break
             before = next
-            pages++
         }
         return null
     }
