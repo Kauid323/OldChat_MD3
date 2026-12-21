@@ -153,7 +153,7 @@ class ChatNotifications @Inject constructor(@ApplicationContext private val cont
         // Persist even suppressed events so reconnecting/unmuting never replays an old alert.
         if (!advanceWatermark(chat, message.seq)) return
         if (appVisible || message.senderId == selfUserId || message.deleted || alreadyRead || dialog.muted ||
-            activeChat == chat || !prefs.getBoolean(ENABLED, true) || !canNotify()) return
+            activeChat == chat || !prefs.getBoolean(ENABLED, true) || !canNotify() || !typeAllowed(message)) return
         val target = Target(account, chat, dialog.title.ifBlank { chatId.toString() }.take(200),
             if (dialog.group) 2 else 1, dialog.avatar.takeIf(String::isNotBlank)?.take(2048), message.seq)
         val previous = conversations[chat]?.lines.orEmpty()
@@ -164,6 +164,26 @@ class ChatNotifications @Inject constructor(@ApplicationContext private val cont
         // Bound memory for long-running connections with many distinct conversations.
         while (conversations.size > 100) conversations.remove(conversations.keys.first())
         post(snapshot)
+    }
+
+    /**
+     * Per-type notification gate. A mention always wins when its switch is on (so @ alerts still
+     * arrive even with e.g. plain text notifications turned off); a forward/merged-history bundle
+     * is judged solely by its own switch, never by the plain-text switch its body otherwise carries.
+     * Types without a dedicated switch (voice, file, system) are never filtered here.
+     */
+    private fun typeAllowed(message: Message): Boolean {
+        if (message.mentionsMe && prefs.getBoolean(TYPE_MENTION, true)) return true
+        if (message.forward != null) return prefs.getBoolean(TYPE_MERGE, true)
+        return when (message.type) {
+            1 -> prefs.getBoolean(TYPE_TEXT, true)
+            2 -> prefs.getBoolean(TYPE_IMAGE, true)
+            5 -> prefs.getBoolean(TYPE_RED_PACKET, true)
+            7 -> prefs.getBoolean(TYPE_STICKER, true)
+            8 -> prefs.getBoolean(TYPE_MINIAPP, true)
+            9 -> prefs.getBoolean(TYPE_VIDEO, true)
+            else -> true
+        }
     }
 
     /** Pure local projection: media links are deliberately never resolved for notifications. */
@@ -388,6 +408,15 @@ class ChatNotifications @Inject constructor(@ApplicationContext private val cont
         const val PREFERENCES = "chat_notifications"
         const val ENABLED = "messages_enabled"
         const val BACKGROUND = "background_enabled"
+        // 按消息类型选择是否弹通知；未设置时一律按旧行为放行（默认 true）。
+        const val TYPE_TEXT = "notify_type_text"
+        const val TYPE_IMAGE = "notify_type_image"
+        const val TYPE_STICKER = "notify_type_sticker"
+        const val TYPE_RED_PACKET = "notify_type_red_packet"
+        const val TYPE_MINIAPP = "notify_type_miniapp"
+        const val TYPE_VIDEO = "notify_type_video"
+        const val TYPE_MENTION = "notify_type_mention"
+        const val TYPE_MERGE = "notify_type_merge"
         internal const val REMOTE_REPLY = "oldchat_reply_text"
         internal const val SERVICE_ID = 0x4f4348
         private const val MESSAGES = "oldchat_messages_v1"

@@ -49,6 +49,8 @@ class SettingsActivity : AccountActivity() {
                 val peer = access.findFriendUser("8516939")
                 startActivity(destination<UserDetailActivity>(owner).putExtra("peer", peer))
             })
+        } else if (category == "通知消息类型") {
+            NotificationTypeFilterScreen(onBack = { finish() })
         } else {
             SettingsHomeScreen(category, provider, { finish() }) { startActivity(destination<SettingsActivity>(owner).putExtra("category", it)) }
         }
@@ -161,6 +163,7 @@ private fun SettingsHomeScreen(category: String?, provider: ChatProvider, onBack
                         "消息通知", "新消息显示在通知栏，可直接回复；当前查看、已读和免打扰会话不提醒") },
                     { Preference(ChatNotifications.PREFERENCES, ChatNotifications.BACKGROUND, Icons.Default.Sync,
                         "后台接收", "登录后保持消息连接，并显示后台连接通知；关闭可减少后台耗电") },
+                    { SettingsItemCell(Icons.Default.FilterList, "通知消息类型", "按消息类型选择是否弹通知：图片、普通、表情、红包、小程序、视频、@我、合并转发", { open("通知消息类型") }) },
                     { NotificationPermissionSetting() },
                     { BackgroundNotificationInfo() }
                 ))
