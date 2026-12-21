@@ -427,7 +427,18 @@ fun ChatScreen(
     var mentionJumpBusy by remember(chatId, chatType) { mutableStateOf(false) }
     var mentionInitialHandled by remember(chatId, chatType) { mutableStateOf(false) }
     var handledMentionIds by remember(chatId, chatType) { mutableStateOf(setOf<String>()) }
-    val showUnreadJump = uiState.unreadAtOpen > 0 && !unreadJumpHandled
+    // 打开会话时未读消息的 id 集合：已加载消息的末尾 N 条（N = unreadAtOpen）。
+    // 消息还没全部加载进来时，已加载的那部分全部视为未读（和 loadedFirstUnreadId 的推算方式一致）。
+    val unreadIdSetAtOpen = remember(incomingMessages, uiState.unreadAtOpen) {
+        val count = uiState.unreadAtOpen
+        if (count <= 0) emptySet()
+        else if (incomingMessages.size <= count) incomingMessages.map { it.msgId }.toSet()
+        else incomingMessages.takeLast(count).map { it.msgId }.toSet()
+    }
+    // 每条未读消息滑入屏幕一次就算“已读”，未读数随之减少，而不是整包一次性消失。
+    var seenUnreadIds by remember(chatId, chatType) { mutableStateOf(setOf<String>()) }
+    val remainingUnreadCount = (uiState.unreadAtOpen - seenUnreadIds.size).coerceAtLeast(0)
+    val showUnreadJump = remainingUnreadCount > 0 && !unreadJumpHandled
     val showMentionJump = (!mentionInitialHandled && uiState.mentionAtOpen > 0) ||
         mentionMessages.any { it.msgId !in handledMentionIds }
 
@@ -767,7 +778,7 @@ fun ChatScreen(
     }
 
     // 第一条未读或 @ 消息滚入屏幕后，不再显示对应的跳转按钮。
-    LaunchedEffect(listState, reversedMessages, loadedFirstUnreadId, mentionMessages) {
+    LaunchedEffect(listState, reversedMessages, loadedFirstUnreadId, mentionMessages, unreadIdSetAtOpen) {
         snapshotFlow {
             listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
                 reversedMessages.getOrNull(item.index)?.msgId
@@ -775,6 +786,18 @@ fun ChatScreen(
         }.collect { visibleIds ->
             if (!unreadJumpHandled && loadedFirstUnreadId != null && loadedFirstUnreadId in visibleIds) {
                 unreadJumpHandled = true
+            }
+            // 滑入屏幕的未读消息逐条标记为已读，未读数随之递减；全部看过后隐藏跳转按钮。
+            if (unreadIdSetAtOpen.isNotEmpty()) {
+                val newlySeen = visibleIds.asSequence()
+                    .filter { it in unreadIdSetAtOpen && it !in seenUnreadIds }
+                    .toSet()
+                if (newlySeen.isNotEmpty()) {
+                    seenUnreadIds = seenUnreadIds + newlySeen
+                    if (seenUnreadIds.size >= uiState.unreadAtOpen) {
+                        unreadJumpHandled = true
+                    }
+                }
             }
             val seenMentionIds = mentionMessages.asSequence().map { it.msgId }
                 .filter { it in visibleIds && it !in handledMentionIds }.toSet()
@@ -1228,8 +1251,7 @@ fun ChatScreen(
                     if (showUnreadJump) {
                         ChatJumpPill(
                             text = if (unreadJumpBusy) "↑ 定位未读中…" else {
-                                val count = uiState.unreadAtOpen
-                                "↑ ${if (count > 99) "99+" else count.toString()} 条新消息"
+                                "↑ $remainingUnreadCount 条新消息"
                             },
                             onClick = ::jumpToUnread,
                             enabled = !unreadJumpBusy
