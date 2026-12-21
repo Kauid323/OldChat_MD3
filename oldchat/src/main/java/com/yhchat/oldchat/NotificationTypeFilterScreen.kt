@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.yhchat.canary.messaging.notifications.ChatNotifications
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.components.rememberSharedPreferences
+import com.yhchat.oldchat.api.SettingsGroup
 
 private data class NotificationTypeRow(val key: String, val icon: ImageVector, val title: String, val subtitle: String)
 
